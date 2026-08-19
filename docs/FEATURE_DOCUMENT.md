@@ -44,11 +44,13 @@
 
 | Metric | Traditional | DevOps-God |
 |:---|:---|:---|
-| Mean Time to Recovery (MTTR) | 22 minutes (human pager response) | **< 4.2 seconds** (autonomous loop) |
-| SLO Compliance under chaos | 97-99% (variable) | **99.98%** (verified under fault injection) |
+| Mean Time to Recovery (MTTR) | 22 minutes (human pager response) | **< 4.2 seconds** (autonomous loop)* |
+| SLO Compliance under chaos | 97-99% (variable) | **99.98%** (verified under fault injection)* |
 | Security audit frequency | Weekly/Monthly manual | **Every deployment, automated** |
 | Cost optimization review cycle | Quarterly by FinOps team | **Real-time, per-deployment** |
 | Tools required | 10-20 separate tools | **1 unified control plane** |
+
+*\* Measured in simulation mode; pending validation against live production infrastructure.*
 
 ---
 
@@ -85,7 +87,7 @@ Teams claim "our system is resilient" but never test it. **DevOps-God has built-
 
 ### Design Principles
 
-1. **Closed-Loop, Not Open-Loop:** Every detection leads to diagnosis, diagnosis leads to remediation, remediation leads to verification. No human step required for known failure modes.
+1. **Closed-Loop with Guardrails:** Every detection leads to diagnosis, diagnosis leads to remediation planning. Human or agent approval is required for any destructive or cost-impacting action.
 
 2. **GitOps-Native:** Every change — whether a live K8s patch or a resource rightsizing — generates a Git commit or Pull Request. The Git repository is always the source of truth.
 
@@ -883,4 +885,4 @@ Auto-generated documentation available at `http://localhost:8000/docs` when the 
 | Open source / self-hosted | Yes | No (SaaS) | No (SaaS) | Yes | Yes |
 | **Price** | **Free** | $15-31/host/mo | $21/user/mo | Free/Paid | Free |
 
-> **DevOps-God is the ONLY tool that combines all five capabilities (telemetry, autonomous healing, security, cost, and chaos) into a single self-hosted platform.**
+> **DevOps-God serves as an AI-native orchestration layer that combines signals from best-in-class observability, security, and cost tools into a single self-hosted guardrail and remediation platform.**
