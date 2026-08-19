@@ -5,6 +5,7 @@ import time
 import uuid
 from typing import List, Optional
 from pydantic import BaseModel, Field
+from core.config import settings
 from ..telemetry.collector import get_cluster_state, ServiceTelemetry
 
 class Incident(BaseModel):
@@ -59,14 +60,14 @@ class IncidentDetector:
                 )
                 new_incidents.append(inc)
 
-            # Check 2: High Latency (> 300ms p95)
-            elif svc.latency_p95_ms > 300.0:
+            # Check 2: High Latency
+            elif svc.latency_p95_ms > settings.latency_threshold_ms:
                 inc = Incident(
                     service=name,
                     severity="P2-High",
                     incident_type="LatencySpike",
                     title=f"Service {name} p95 Latency Degradation ({svc.latency_p95_ms}ms)",
-                    description=f"Latency breached SLO threshold (300ms). p99 reached {svc.latency_p99_ms}ms with {svc.rps} RPS load.",
+                    description=f"Latency breached SLO threshold ({settings.latency_threshold_ms}ms). p99 reached {svc.latency_p99_ms}ms with {svc.rps} RPS load.",
                     metrics_snapshot={
                         "p50_ms": svc.latency_p50_ms,
                         "p95_ms": svc.latency_p95_ms,
@@ -76,14 +77,14 @@ class IncidentDetector:
                 )
                 new_incidents.append(inc)
 
-            # Check 3: High 5xx Error Rate (> 2%)
-            elif svc.error_rate_percent > 2.0:
+            # Check 3: High 5xx Error Rate
+            elif svc.error_rate_percent > settings.error_rate_threshold_percent:
                 inc = Incident(
                     service=name,
                     severity="P2-High",
                     incident_type="High5xxRate",
                     title=f"Service {name} High HTTP 5xx Error Rate ({svc.error_rate_percent}%)",
-                    description=f"HTTP 500/503 responses exceeded 2.0% SLO error budget limit.",
+                    description=f"HTTP 500/503 responses exceeded {settings.error_rate_threshold_percent}% SLO error budget limit.",
                     metrics_snapshot={
                         "error_rate": svc.error_rate_percent,
                         "slo_burn_rate": svc.slo_burn_rate
