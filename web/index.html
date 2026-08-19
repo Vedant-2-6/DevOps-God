@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevOps-God | Autonomous Platform Control Plane</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Navigation -->
+        <header class="navbar">
+            <div class="brand">
+                <div class="logo-icon">⚡</div>
+                <div class="brand-text">
+                    <h1>DEVOPS-GOD</h1>
+                    <span class="tagline">AUTONOMOUS SRE & PLATFORM ENGINE</span>
+                </div>
+            </div>
+            
+            <div class="cluster-badge-group">
+                <div class="badge-item">
+                    <span class="label">CLUSTER</span>
+                    <span class="value" id="cluster-name">godops-production-eks</span>
+                </div>
+                <div class="badge-item">
+                    <span class="label">K8S VERSION</span>
+                    <span class="value" id="k8s-version">v1.30.2</span>
+                </div>
+                <div class="badge-item">
+                    <span class="label">SLO COMPLIANCE</span>
+                    <span class="value success" id="slo-val">99.98%</span>
+                </div>
+                <div class="badge-item">
+                    <span class="label">STATUS</span>
+                    <span class="status-pill healthy" id="cluster-status-pill">
+                        <span class="dot"></span> ALL SYSTEMS OPTIMAL
+                    </span>
+                </div>
+            </div>
+
+            <div class="nav-actions">
+                <button class="btn btn-primary" onclick="openDeployModal()">
+                    <span>🚀</span> Deploy Service
+                </button>
+                <button class="btn btn-danger" onclick="openChaosModal()">
+                    <span>💥</span> Inject Chaos
+                </button>
+            </div>
+        </header>
+
+        <!-- KPI Metrics Banner -->
+        <section class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-icon blue">📊</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">TOTAL THROUGHPUT</span>
+                    <h3 class="kpi-value" id="total-rps">13,440 <small>RPS</small></h3>
+                    <span class="kpi-sub">Across 6 Microservices</span>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-icon purple">⚡</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">P95 CLUSTER LATENCY</span>
+                    <h3 class="kpi-value" id="p95-latency">34.2 <small>ms</small></h3>
+                    <span class="kpi-sub success">▼ 8.4% vs last hour</span>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-icon green">🛡️</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">DEVSECOPS POSTURE</span>
+                    <h3 class="kpi-value" id="sec-score">94 <small>/ 100 (A+)</small></h3>
+                    <span class="kpi-sub">CIS Benchmark & OPA Compliant</span>
+                </div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-icon gold">💰</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">MONTHLY FINOPS ESTIMATE</span>
+                    <h3 class="kpi-value" id="cost-val">$794.10 <small>/ mo</small></h3>
+                    <span class="kpi-sub success">Optimized via Spot & Rightsizing</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Dashboard Layout -->
+        <div class="main-layout">
+            <!-- Left Column: Microservices & Host Health -->
+            <div class="layout-column services-column">
+                <div class="card-header">
+                    <h2><span class="icon">☸️</span> Microservices Topology & Golden Signals</h2>
+                    <span class="badge" id="active-services-count">6 Active Services</span>
+                </div>
+
+                <div class="services-grid" id="services-container">
+                    <!-- Dynamic service cards will be populated here -->
+                </div>
+
+                <!-- Host System Utilization -->
+                <div class="card-header" style="margin-top: 24px;">
+                    <h2><span class="icon">🖥️</span> Local Host Node Telemetry</h2>
+                    <span class="badge">psutil live metrics</span>
+                </div>
+                <div class="host-metrics-panel">
+                    <div class="host-metric-item">
+                        <div class="host-label"><span>CPU Utilization</span><span id="host-cpu">24.5%</span></div>
+                        <div class="progress-bar"><div class="progress-fill" id="host-cpu-bar" style="width: 24.5%;"></div></div>
+                    </div>
+                    <div class="host-metric-item">
+                        <div class="host-label"><span>Memory Allocation</span><span id="host-mem">62.1%</span></div>
+                        <div class="progress-bar"><div class="progress-fill warning" id="host-mem-bar" style="width: 62.1%;"></div></div>
+                    </div>
+                    <div class="host-metric-item">
+                        <div class="host-label"><span>Disk I/O Usage</span><span id="host-disk">48.0%</span></div>
+                        <div class="progress-bar"><div class="progress-fill" id="host-disk-bar" style="width: 48%;"></div></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: AI SRE Autonomous Remediation & Terminal Feed -->
+            <div class="layout-column ai-column">
+                <div class="card-header">
+                    <h2><span class="icon">🤖</span> Autonomous AI SRE Engine</h2>
+                    <button class="btn btn-sm btn-outline" onclick="triggerManualAudit()">Run Full Audit</button>
+                </div>
+
+                <div class="ai-console">
+                    <div class="console-header">
+                        <div class="console-dots">
+                            <span></span><span></span><span></span>
+                        </div>
+                        <div class="console-title">godops-sre-agent: live-event-stream</div>
+                        <div class="console-live-badge"><span class="pulse-dot"></span> LIVE</div>
+                    </div>
+                    <div class="console-body" id="console-logs">
+                        <div class="log-line info">[02:00:15] [SystemInit] DevOps-God Autonomous Control Plane initialized.</div>
+                        <div class="log-line info">[02:00:16] [GitOps] ArgoCD sync established with branch main@a9f3b1c.</div>
+                        <div class="log-line success">[02:00:18] [Guardrails] OPA Rego policies loaded (0 critical violations).</div>
+                        <div class="log-line info">[02:00:20] [Telemetry] eBPF & Prometheus golden signal stream active.</div>
+                    </div>
+                </div>
+
+                <!-- Active Incident & Self-Healing Action Box -->
+                <div class="incident-action-panel" id="incident-panel" style="display: none;">
+                    <div class="incident-header">
+                        <div class="incident-title-row">
+                            <span class="incident-badge-crit" id="inc-severity">P1-CRITICAL</span>
+                            <h3 id="inc-title">Service order-service OOMKilled</h3>
+                        </div>
+                        <span class="incident-time" id="inc-time">Just now</span>
+                    </div>
+                    <p class="incident-desc" id="inc-desc">
+                        Pod exceeded memory limit. Autonomous SRE generated hotfix & GitOps patch.
+                    </p>
+                    
+                    <div class="diagnosis-box">
+                        <div class="diag-header">🔍 AI Root Cause Analysis (Confidence: <span id="diag-confidence">97%</span>)</div>
+                        <p class="diag-text" id="diag-summary">Linear memory ramp detected following commit a9f3b1c.</p>
+                    </div>
+
+                    <div class="incident-buttons">
+                        <button class="btn btn-success btn-block" id="btn-auto-heal" onclick="executeAutoHeal()">
+                            ⚡ Execute Autonomous Closed-Loop Remediation
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Quick Action Toolkit -->
+                <div class="card-header" style="margin-top: 24px;">
+                    <h2><span class="icon">🛠️</span> Instant Platform Operations</h2>
+                </div>
+                <div class="quick-ops-grid">
+                    <button class="quick-op-card" onclick="triggerSecurityAudit()">
+                        <div class="op-icon">🛡️</div>
+                        <div class="op-info">
+                            <strong>Security & SBOM</strong>
+                            <span>Audit CVEs & Policies</span>
+                        </div>
+                    </button>
+                    <button class="quick-op-card" onclick="triggerFinopsBreakdown()">
+                        <div class="op-icon">💰</div>
+                        <div class="op-info">
+                            <strong>FinOps Optimizer</strong>
+                            <span>Find $154/mo savings</span>
+                        </div>
+                    </button>
+                    <button class="quick-op-card" onclick="triggerGitOpsSync()">
+                        <div class="op-icon">🔄</div>
+                        <div class="op-info">
+                            <strong>GitOps Reconcile</strong>
+                            <span>Drift detection</span>
+                        </div>
+                    </button>
+                    <button class="quick-op-card" onclick="openChaosModal()">
+                        <div class="op-icon">🔥</div>
+                        <div class="op-info">
+                            <strong>Chaos Gauntlet</strong>
+                            <span>Test SLO resilience</span>
+                        </div>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modals -->
+    <!-- Chaos Injection Modal -->
+    <div class="modal-overlay" id="chaos-modal" style="display: none;">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>💥 Inject Chaos Engineering Fault</h3>
+                <button class="close-btn" onclick="closeModal('chaos-modal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p>Simulate production infrastructure failures to test Autonomous SRE self-healing capabilities.</p>
+                <div class="form-group">
+                    <label>Target Microservice</label>
+                    <select id="chaos-target" class="form-control">
+                        <option value="order-service">order-service (Production)</option>
+                        <option value="payment-service">payment-service (Production)</option>
+                        <option value="notification-service">notification-service (Production)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Failure Scenario</label>
+                    <select id="chaos-type" class="form-control">
+                        <option value="oom_killed">Memory Saturation / OOMKilled (Exit Code 137)</option>
+                        <option value="crashloop">CrashLoopBackOff (Missing Env / Config Drift)</option>
+                        <option value="latency_spike">Network Latency Spike (+800ms Degradation)</option>
+                        <option value="cpu_throttling">100% CPU Throttling & Thread Exhaustion</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline" onclick="closeModal('chaos-modal')">Cancel</button>
+                <button class="btn btn-danger" onclick="submitChaosInjection()">⚡ Inject Fault Now</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Deploy Modal -->
+    <div class="modal-overlay" id="deploy-modal" style="display: none;">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>🚀 Fast Push-to-Live Deployment</h3>
+                <button class="close-btn" onclick="closeModal('deploy-modal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Target Service</label>
+                    <select id="deploy-target" class="form-control">
+                        <option value="order-service">order-service</option>
+                        <option value="payment-service">payment-service</option>
+                        <option value="notification-service">notification-service</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Target Version / Git SHA</label>
+                    <input type="text" id="deploy-version" class="form-control" value="v2.4.2 (feat: zero-downtime cache)">
+                </div>
+                <div class="form-group">
+                    <label>Release Strategy</label>
+                    <select id="deploy-strategy" class="form-control">
+                        <option value="CANARY">Canary Progressive Rollout (Flagger & ArgoCD)</option>
+                        <option value="BLUE_GREEN">Blue/Green Zero-Downtime Switch</option>
+                        <option value="ROLLING">Rolling Update (maxSurge: 25%)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline" onclick="closeModal('deploy-modal')">Cancel</button>
+                <button class="btn btn-primary" onclick="submitDeploy()">🚀 Start GitOps Deployment</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

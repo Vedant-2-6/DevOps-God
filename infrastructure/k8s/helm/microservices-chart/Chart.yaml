@@ -1,0 +1,15 @@
+apiVersion: v2
+name: microservices-chart
+description: Production-grade Cloud-Native Microservices Helm Chart for DevOps-God
+type: application
+version: 1.0.0
+appVersion: "2.4.1"
+keywords:
+  - devops
+  - sre
+  - microservices
+  - kubernetes
+  - gitops
+maintainers:
+  - name: Platform Team
+    email: platform@internal.io

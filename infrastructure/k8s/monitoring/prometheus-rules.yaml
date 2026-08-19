@@ -1,0 +1,29 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: godops-slo-alerts
+  namespace: monitoring
+  labels:
+    role: alert-rules
+spec:
+  groups:
+    - name: SLO-Breach-Alerts
+      rules:
+        - alert: ServiceErrorBudgetBurningFast
+          expr: (sum(rate(http_requests_total{status=~"5.."}[1h])) / sum(rate(http_requests_total[1h]))) > 0.01
+          for: 2m
+          labels:
+            severity: critical
+            tier: platform
+          annotations:
+            summary: "Service 1-hour error budget burn rate > 14x"
+            description: "High rate of 5xx errors will exhaust 30-day error budget within 24 hours. Autonomous SRE remediation dispatched."
+
+        - alert: PodOOMKilledImminent
+          expr: (container_memory_working_set_bytes / container_spec_memory_limit_bytes) > 0.90
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Container memory > 90% of cgroup limit"
+            description: "Pod is at risk of OOMKill. Autonomous rightsizer evaluating memory limits."

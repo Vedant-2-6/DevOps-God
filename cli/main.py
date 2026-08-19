@@ -1,0 +1,79 @@
+"""
+DevOps-God: The Autonomous Cloud-Native Platform Engineering & SRE Control Plane CLI.
+"""
+import sys
+import io
+
+# Ensure UTF-8 encoding on Windows console
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+
+import typer
+from rich.console import Console
+
+from cli.commands.status import run_status
+from cli.commands.audit import run_audit
+from cli.commands.heal import run_heal
+from cli.commands.chaos import run_chaos
+from cli.commands.cost import run_cost
+from cli.commands.deploy import run_deploy
+from cli.commands.serve import run_serve
+from cli.tui import run_tui
+
+app = typer.Typer(
+    name="godops",
+    help="⚡ DevOps-God: Autonomous AI SRE & Cloud-Native Platform Engineering Engine",
+    add_completion=False
+)
+
+@app.command(name="status", help="📊 View live cluster topology, golden signals, and host metrics")
+def status_cmd():
+    run_status()
+
+@app.command(name="audit", help="🛡️  Run DevSecOps security audit, OPA policy evaluation, and SBOM")
+def audit_cmd():
+    run_audit()
+
+@app.command(name="heal", help="🤖 Trigger Autonomous AI SRE root-cause diagnosis & closed-loop remediation")
+def heal_cmd(
+    service: str = typer.Option(None, "--service", "-s", help="Target service name to heal")
+):
+    run_heal(service)
+
+@app.command(name="chaos", help="💥 Inject Chaos Engineering faults to test SLO resilience")
+def chaos_cmd(
+    target: str = typer.Option("order-service", "--target", "-t", help="Target microservice"),
+    fault: str = typer.Option("oom_killed", "--type", "-f", help="Fault type: oom_killed, crashloop, latency_spike, cpu_throttling")
+):
+    run_chaos(target, fault)
+
+@app.command(name="cost", help="💰 Estimate cloud infrastructure costs and view FinOps rightsizing savings")
+def cost_cmd():
+    run_cost()
+
+@app.command(name="deploy", help="🚀 Single-command progressive canary deployment via GitOps")
+def deploy_cmd(
+    service: str = typer.Option("order-service", "--service", "-s", help="Microservice name"),
+    version: str = typer.Option("v2.4.2", "--version", "-v", help="Container image tag / version"),
+    strategy: str = typer.Option("CANARY", "--strategy", help="Deployment strategy (CANARY, BLUE_GREEN, ROLLING)")
+):
+    run_deploy(service, version, strategy)
+
+@app.command(name="tui", help="🖥️  Launch real-time interactive terminal dashboard")
+def tui_cmd():
+    run_tui()
+
+@app.command(name="serve", help="🌐 Launch the Web Control Plane Dashboard & REST/WebSocket API")
+def serve_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host address to bind"),
+    port: int = typer.Option(8000, "--port", "-p", help="Port number to bind")
+):
+    run_serve(host, port)
+
+if __name__ == "__main__":
+    app()
