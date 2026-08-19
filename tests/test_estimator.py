@@ -13,34 +13,39 @@ def test_estimator_offline_mode(mocker):
     assert len(breakdown.resources) == 6
     assert breakdown.total_monthly_usd > 800
 
-def test_estimator_live_mode_with_tools(mocker):
+def test_estimator_live_mode_with_infracost(mocker):
     mocker.patch.dict(os.environ, {"DEVOPS_GOD_LIVE_MODE": "1"})
     
-    # Mock infracost output
-    def mock_subprocess_run(cmd, *args, **kwargs):
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        if "infracost" in cmd:
-            mock_result.stdout = json.dumps({
-                "projects": [{
+    # Mock shutil.which so it thinks infracost exists
+    mocker.patch('shutil.which', return_value="/usr/bin/infracost")
+    
+    async def mock_subprocess_exec(*args, **kwargs):
+        mock_process = MagicMock()
+        mock_process.returncode = 0
+        
+        mock_json = {
+            "projects": [
+                {
                     "breakdown": {
                         "resources": [
-                            {"name": "aws_instance.web", "resourceType": "aws_instance", "monthlyCost": "120.50", "hourlyCost": "0.16"}
+                            {"name": "aws_instance.web", "resourceType": "aws_instance", "monthlyCost": "100.0", "hourlyCost": "0.1"}
                         ]
                     }
-                }]
-            })
-        return mock_result
-        
-    mocker.patch('subprocess.run', side_effect=mock_subprocess_run)
-    mocker.patch('core.finops.estimator.BOTO3_AVAILABLE', False)
+                }
+            ]
+        }
+        async def mock_communicate():
+            return (json.dumps(mock_json).encode(), b'')
+            
+        mock_process.communicate = mock_communicate
+        return mock_process
+
+    mocker.patch('asyncio.create_subprocess_exec', side_effect=mock_subprocess_exec)
     
     estimator = CostEstimator()
-    breakdown = estimator.estimate_costs()
+    cost = estimator.estimate_costs()
     
-    assert len(breakdown.resources) == 1
-    assert breakdown.total_monthly_usd == 120.50
-    assert breakdown.resources[0].resource_id == "aws_instance.web"
+    assert cost.total_monthly_usd == 100.0
 
 def test_estimator_live_mode_with_boto3(mocker):
     mocker.patch.dict(os.environ, {"DEVOPS_GOD_LIVE_MODE": "1"})

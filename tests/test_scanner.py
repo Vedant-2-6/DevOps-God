@@ -16,23 +16,28 @@ def test_scanner_offline_mode(mocker):
 def test_scanner_live_mode_with_tools(mocker):
     mocker.patch.dict(os.environ, {"DEVOPS_GOD_LIVE_MODE": "1"})
     
-    # Mock subprocess.run for checkov
-    def mock_subprocess_run(cmd, *args, **kwargs):
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        if "checkov" in cmd:
-            mock_result.stdout = '{"results": {"failed_checks": [{"check_id": "CKV_AWS_1", "check_name": "S3 Encryption", "file_path": "main.tf", "file_line_range": [10, 12], "guideline": "Fix it"}]}}'
-        elif "tflint" in cmd:
-            mock_result.stdout = '{"issues": [{"rule": {"name": "aws_s3_bucket", "severity": "error"}, "message": "Bucket is not encrypted", "range": {"filename": "main.tf", "start": {"line": 10}}}]}'
-        else:
-            mock_result.stdout = ''
-        return mock_result
-        
-    mocker.patch('subprocess.run', side_effect=mock_subprocess_run)
+    # Mock shutil.which so it thinks tools exist
+    mocker.patch('shutil.which', return_value="/usr/bin/mock")
     
+    # Mock asyncio subprocess
+    async def mock_subprocess_exec(*args, **kwargs):
+        cmd = args[0]
+        mock_process = MagicMock()
+        async def mock_communicate():
+            if "checkov" in cmd:
+                return (b'{"results": {"failed_checks": [{"check_id": "CKV_AWS_1", "check_name": "S3 Encryption", "file_path": "main.tf", "file_line_range": [10, 12], "guideline": "Fix it"}]}}', b'')
+            elif "tflint" in cmd:
+                return (b'{"issues": [{"rule": {"name": "aws_s3_bucket", "severity": "error"}, "message": "Bucket is not encrypted", "range": {"filename": "main.tf", "start": {"line": 10}}}]}', b'')
+            return (b'', b'')
+            
+        mock_process.communicate = mock_communicate
+        return mock_process
+
+    mocker.patch('asyncio.create_subprocess_exec', side_effect=mock_subprocess_exec)
+
     scanner = SecurityScanner()
     report = scanner.scan()
-    
+
     # It should parse the checkov and tflint mock JSON outputs
     assert len(report.findings) == 2
     

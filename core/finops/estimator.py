@@ -35,16 +35,27 @@ class CostEstimator:
         self.root_dir = root_dir
         self.live_mode = os.environ.get("DEVOPS_GOD_LIVE_MODE", "0") == "1"
 
-    def _run_infracost(self) -> (List[ResourceCost], float, float):
-        """Run infracost breakdown --path . --format json"""
+    async def _run_infracost_async(self) -> (List[ResourceCost], float, float):
+        """Run infracost breakdown --path . --format json asynchronously"""
+        import shutil
+        import asyncio
+        from core.utils.logger import audit_logger
+        
+        if not shutil.which("infracost"):
+            audit_logger.warning("Tool missing in PATH: infracost")
+            return None, 0.0, 0.0
+            
         resources = []
         try:
-            result = subprocess.run(
-                ["infracost", "breakdown", "--path", ".", "--format", "json"],
-                capture_output=True, text=True, cwd=self.root_dir
+            process = await asyncio.create_subprocess_exec(
+                "infracost", "breakdown", "--path", ".", "--format", "json",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=self.root_dir
             )
-            if result.returncode == 0 and result.stdout:
-                data = json.loads(result.stdout)
+            stdout, _ = await process.communicate()
+            if process.returncode == 0 and stdout:
+                data = json.loads(stdout.decode())
                 projects = data.get("projects", [])
                 total_monthly = 0.0
                 total_hourly = 0.0
@@ -63,7 +74,8 @@ class CostEstimator:
                             region=res.get("tags", {}).get("region", "us-east-1")
                         ))
                 return resources, total_monthly, total_hourly
-        except (FileNotFoundError, json.JSONDecodeError, Exception):
+        except (FileNotFoundError, json.JSONDecodeError, Exception) as e:
+            audit_logger.error(f"Error running infracost: {e}")
             pass
         return None, 0.0, 0.0
 
@@ -84,14 +96,14 @@ class CostEstimator:
         except (BotoCoreError, ClientError):
             return None
 
-    def estimate_costs(self) -> CostBreakdown:
+    async def estimate_costs_async(self) -> CostBreakdown:
         resources = []
         total_monthly = 0.0
         total_hourly = 0.0
 
         if self.live_mode:
             # 1. Try Infracost
-            infra_res, infra_month, infra_hour = self._run_infracost()
+            infra_res, infra_month, infra_hour = await self._run_infracost_async()
             if infra_res is not None:
                 resources = infra_res
                 total_monthly = infra_month
@@ -169,3 +181,7 @@ class CostEstimator:
             },
             resources=resources
         )
+
+    def estimate_costs(self) -> CostBreakdown:
+        import asyncio
+        return asyncio.run(self.estimate_costs_async())

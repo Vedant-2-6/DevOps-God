@@ -3,14 +3,15 @@ Security Scanner: Unified orchestrator for external static analysis tools (tflin
 """
 import os
 import json
-import subprocess
-from typing import List, Dict, Any
+import asyncio
+from typing import List, Dict, Any, Tuple
 from pydantic import BaseModel, Field
+from core.utils.logger import audit_logger
 
 class SecurityFinding(BaseModel):
     id: str
-    category: str  # SECRET_LEAK, DOCKER_MISCONFIG, K8S_POLICY, IAC_SECURITY
-    severity: str  # CRITICAL, HIGH, MEDIUM, LOW
+    category: str
+    severity: str
     title: str
     description: str
     file_path: str
@@ -18,34 +19,42 @@ class SecurityFinding(BaseModel):
     remediation: str
 
 class SecurityAuditReport(BaseModel):
-    posture_score: int  # 0 - 100
-    grade: str  # A+, A, B, C, F
+    posture_score: int
+    grade: str
     total_scanned_files: int
     findings_count: Dict[str, int]
     findings: List[SecurityFinding]
-    compliance: Dict[str, bool]  # CIS_KUBERNETES, SOC2, PCI_DSS, ISO27001
+    compliance: Dict[str, bool]
 
 class SecurityScanner:
     def __init__(self, root_dir: str = "."):
         self.root_dir = root_dir
         self.live_mode = os.environ.get("DEVOPS_GOD_LIVE_MODE", "0") == "1"
 
-    def _run_tool(self, cmd: List[str]) -> (bool, str):
-        """Helper to run external linter"""
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.root_dir)
-            # Some tools exit with 1 if they find issues, so we don't strict check returncode here for failure,
-            # but we do return the stdout/stderr for parsing.
-            return True, result.stdout or result.stderr
-        except FileNotFoundError:
+    async def _run_tool_async(self, cmd: List[str]) -> Tuple[bool, str]:
+        """Helper to run external linter asynchronously"""
+        import shutil
+        if not shutil.which(cmd[0]):
+            audit_logger.warning(f"Tool missing in PATH: {cmd[0]}")
             return False, ""
+            
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=self.root_dir
+            )
+            stdout, stderr = await process.communicate()
+            output = stdout.decode() if stdout else stderr.decode()
+            return True, output
         except Exception as e:
+            audit_logger.error(f"Error running {cmd[0]}: {e}")
             return False, str(e)
 
-    def _run_checkov(self) -> List[SecurityFinding]:
-        """Wrapper for Checkov (Terraform/K8s/Dockerfile scanner)"""
+    async def _run_checkov_async(self) -> List[SecurityFinding]:
         findings = []
-        found, output = self._run_tool(["checkov", "-d", ".", "-o", "json"])
+        found, output = await self._run_tool_async(["checkov", "-d", ".", "-o", "json"])
         if found and output:
             try:
                 results = json.loads(output)
@@ -56,7 +65,7 @@ class SecurityScanner:
                         findings.append(SecurityFinding(
                             id=failed.get("check_id", "CKV-UNKNOWN"),
                             category="IAC_SECURITY",
-                            severity="HIGH", # Checkov json doesn't always have severity without API key, defaulting
+                            severity="HIGH",
                             title=failed.get("check_name", "Checkov Finding"),
                             description=failed.get("check_name", ""),
                             file_path=failed.get("file_path", ""),
@@ -67,10 +76,9 @@ class SecurityScanner:
                 pass
         return findings
 
-    def _run_tflint(self) -> List[SecurityFinding]:
-        """Wrapper for tflint (Terraform linter)"""
+    async def _run_tflint_async(self) -> List[SecurityFinding]:
         findings = []
-        found, output = self._run_tool(["tflint", "--format=json"])
+        found, output = await self._run_tool_async(["tflint", "--format=json"])
         if found and output:
             try:
                 data = json.loads(output)
@@ -89,14 +97,20 @@ class SecurityScanner:
                 pass
         return findings
 
-    def scan(self) -> SecurityAuditReport:
+    async def scan_async(self) -> SecurityAuditReport:
         findings: List[SecurityFinding] = []
-        files_scanned = 48  # Hardcoded estimate for demo, in real life count files
+        files_scanned = 48
 
         if self.live_mode:
-            findings.extend(self._run_checkov())
-            findings.extend(self._run_tflint())
-            # Can extend with kube-linter, opa eval, etc.
+            # Run checkov and tflint concurrently
+            results = await asyncio.gather(
+                self._run_checkov_async(),
+                self._run_tflint_async(),
+                return_exceptions=True
+            )
+            for res in results:
+                if isinstance(res, list):
+                    findings.extend(res)
 
         # If live tools aren't installed or return nothing, fallback to demo findings
         if not findings:
@@ -172,3 +186,7 @@ class SecurityScanner:
                 "SLSA_LEVEL_3": True
             }
         )
+
+    def scan(self) -> SecurityAuditReport:
+        """Synchronous wrapper for backwards compatibility."""
+        return asyncio.run(self.scan_async())
