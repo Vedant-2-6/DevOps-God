@@ -106,6 +106,11 @@ jobs:
             (target / "requirements.txt").write_text("pydantic==2.11.0\n")
             files_created += 1
 
+            # 8. Observability
+            from core.observability.generator import ObservabilityGenerator
+            obs = ObservabilityGenerator()
+            files_created += obs.generate(project_name, target)
+
             return ScaffoldResult(project_name=project_name, target_dir=str(target), files_created=files_created, success=True)
         except Exception as e:
             return ScaffoldResult(project_name=project_name, target_dir=str(output_dir), files_created=0, success=False, error=str(e))

@@ -24,6 +24,7 @@ from cli.commands.cost import run_cost
 from cli.commands.deploy import run_deploy
 from cli.commands.serve import run_serve
 from cli.commands.scaffold import run_scaffold
+from cli.commands.pipeline import run_pipeline
 from cli.tui import run_tui
 
 app = typer.Typer(
@@ -71,6 +72,13 @@ def scaffold_cmd(
     out: str = typer.Option(".", "--out", "-o", help="Output directory")
 ):
     run_scaffold(name, out)
+
+@app.command(name="apply", help="🚦 Run a guided implementation pipeline for a proposed infrastructure change")
+def apply_cmd(
+    service: str = typer.Argument(..., help="Target service name"),
+    change: str = typer.Argument(..., help="Description of the change")
+):
+    run_pipeline(service, change)
 
 @app.command(name="tui", help="🖥️  Launch real-time interactive terminal dashboard")
 def tui_cmd():
