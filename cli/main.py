@@ -23,6 +23,7 @@ from cli.commands.chaos import run_chaos
 from cli.commands.cost import run_cost
 from cli.commands.deploy import run_deploy
 from cli.commands.serve import run_serve
+from cli.commands.scaffold import run_scaffold
 from cli.tui import run_tui
 
 app = typer.Typer(
@@ -63,6 +64,13 @@ def deploy_cmd(
     strategy: str = typer.Option("CANARY", "--strategy", help="Deployment strategy (CANARY, BLUE_GREEN, ROLLING)")
 ):
     run_deploy(service, version, strategy)
+
+@app.command(name="scaffold", help="🏗️  Generate a new Day-1 ready project with DevOps-God guardrails")
+def scaffold_cmd(
+    name: str = typer.Argument(..., help="Project name"),
+    out: str = typer.Option(".", "--out", "-o", help="Output directory")
+):
+    run_scaffold(name, out)
 
 @app.command(name="tui", help="🖥️  Launch real-time interactive terminal dashboard")
 def tui_cmd():
