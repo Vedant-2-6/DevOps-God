@@ -80,6 +80,26 @@ def apply_cmd(
 ):
     run_pipeline(service, change)
 
+@app.command(name="migrate", help="🔄 Generate a migration runbook between cloud environments")
+def migrate_cmd(
+    source: str = typer.Argument(..., help="Source environment (e.g., aws:us-east-1)"),
+    target: str = typer.Argument(..., help="Target environment (e.g., azure:eastus)"),
+    project: str = typer.Argument(..., help="Project name"),
+    out: str = typer.Option(".", "--out", "-o", help="Output directory")
+):
+    from core.migration.planner import MigrationPlanner
+    from pathlib import Path
+    import os
+    
+    planner = MigrationPlanner()
+    out_dir = Path(out)
+    if not out_dir.exists():
+        os.makedirs(out_dir)
+        
+    plan = planner.plan(source, target, project, out_dir)
+    typer.echo(f"✅ Migration plan generated at: {plan.runbook_path}")
+    typer.echo(f"Complexity: {plan.complexity}, Estimated Downtime: {plan.estimated_downtime_minutes}m")
+
 @app.command(name="tui", help="🖥️  Launch real-time interactive terminal dashboard")
 def tui_cmd():
     run_tui()
