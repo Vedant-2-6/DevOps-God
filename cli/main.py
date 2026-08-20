@@ -25,6 +25,7 @@ from cli.commands.deploy import run_deploy
 from cli.commands.serve import run_serve
 from cli.commands.scaffold import run_scaffold
 from cli.commands.pipeline import run_pipeline
+from cli.commands.modernize import run_modernize
 from cli.tui import run_tui
 
 app = typer.Typer(
@@ -32,6 +33,13 @@ app = typer.Typer(
     help="⚡ DevOps-God: Autonomous AI SRE & Cloud-Native Platform Engineering Engine",
     add_completion=False
 )
+
+@app.command(name="modernize", help="✨ Audit & auto-upgrade Dockerfiles, K8s, CI/CD, and IaC to production standards")
+def modernize_cmd(
+    path: str = typer.Option(".", "--path", "-p", help="Target project directory"),
+    apply: bool = typer.Option(False, "--apply", "-a", help="Automatically apply all recommended upgrades in-place")
+):
+    run_modernize(path, apply=apply)
 
 @app.command(name="status", help="📊 View live cluster topology, golden signals, and host metrics")
 def status_cmd():
