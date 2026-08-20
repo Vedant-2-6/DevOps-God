@@ -157,20 +157,42 @@ class DevOpsModernizer:
             detected_stacks[rel_df] = framework
             items.extend(self._analyze_dockerfile(df, framework, user_name))
 
-        # Check for missing .dockerignore if any Dockerfile exists
-        if dockerfiles and not (self.root_dir / ".dockerignore").exists():
+        # 1.1 Check .dockerignore (Missing or Incomplete)
+        dockerignore_path = self.root_dir / ".dockerignore"
+        if dockerfiles and not dockerignore_path.exists():
             items.append(OptimizationItem(
                 file_path=".dockerignore",
                 technology="DOCKER",
                 rule_id="DOCKER-005",
                 severity="HIGH",
-                title="Missing .dockerignore",
-                issue="No .dockerignore file found. Sensitive files (.env, .git, keys, node_modules, build cache) may leak into container images.",
+                title="Missing .dockerignore (Build Context Leak)",
+                issue="No .dockerignore found. Sensitive files (.env, .git), heavy directories (node_modules, uploads/), and cache will leak into the container build context.",
                 recommendation="Create a comprehensive, production-grade .dockerignore file.",
                 auto_fix_available=True,
                 original_snippet="[MISSING]",
-                optimized_snippet=".git\n.github\n.env*\n__pycache__\n*.pyc\n*.pyo\nnode_modules\n*.log\n.DS_Store\ncoverage\n.pytest_cache\ndist\nbuild\ntmp\n"
+                optimized_snippet=self._get_recommended_dockerignore()
             ))
+        elif dockerfiles and dockerignore_path.exists():
+            existing_di = dockerignore_path.read_text(encoding="utf-8", errors="ignore")
+            missing_critical = []
+            for critical_pattern in ["node_modules", ".env*", ".git", "uploads", "coverage", "dist", "build"]:
+                if critical_pattern not in existing_di:
+                    missing_critical.append(critical_pattern)
+            
+            if missing_critical:
+                merged_content = existing_di.rstrip() + "\n\n# Added by DevOps-God Modernizer\n" + "\n".join(missing_critical) + "\n"
+                items.append(OptimizationItem(
+                    file_path=".dockerignore",
+                    technology="DOCKER",
+                    rule_id="DOCKER-005",
+                    severity="MEDIUM",
+                    title="Incomplete .dockerignore (Leaking Context)",
+                    issue=f"Existing .dockerignore is missing critical exclusions: {', '.join(missing_critical)}. May leak binaries/secrets into image layers.",
+                    recommendation="Append missing patterns (node_modules, uploads/, .env*, .git) to .dockerignore.",
+                    auto_fix_available=True,
+                    original_snippet=existing_di,
+                    optimized_snippet=merged_content
+                ))
 
         # 2. Scan Kubernetes manifests
         for k8s_file in self._find_files(["*.yaml", "*.yml"]):
@@ -299,6 +321,86 @@ class DevOpsModernizer:
     # ---------------------------------------------------------------------------
     # Universal Framework & Stack Detector
     # ---------------------------------------------------------------------------
+
+    def _get_recommended_dockerignore(self) -> str:
+        return """# Production-Grade .dockerignore (Zero-Leak Context Filter)
+# Generated & Hardened by DevOps-God
+
+# 1. Version Control & Metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# 2. Secrets & Environment Configurations
+.env*
+*.pem
+*.key
+*.cert
+*.crt
+id_rsa*
+.aws
+.gcp
+
+# 3. Dependencies & Package Caches
+node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store
+vendor/
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.venv
+venv/
+env/
+
+# 4. Application Uploads, Local Storage & Binaries
+uploads/
+tmp/
+temp/
+storage/
+media/
+*.tar
+*.gz
+*.zip
+
+# 5. Build Artifacts & Transpiled Outputs
+dist/
+build/
+out/
+.next/
+.nuxt/
+.turbo/
+target/
+bin/
+obj/
+*.tsbuildinfo
+
+# 6. Test Reports & Coverage
+coverage/
+.nyc_output/
+.pytest_cache/
+.ruff_cache/
+htmlcov/
+
+# 7. IDE & OS Metadata
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+*.log
+logs/
+
+# 8. Infrastructure & IaC
+terraform/
+.terraform/
+k8s/
+"""
 
     def _detect_docker_framework(self, content: str) -> Tuple[str, str]:
         """
