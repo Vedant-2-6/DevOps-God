@@ -56,13 +56,14 @@ class DevOpsModernizer:
             "detected_health_route": "/api/health"
         }
 
-        # Check .env / .env.example for PORT
-        for env_file in [self.root_dir / ".env", self.root_dir / ".env.example", self.root_dir / "backend" / ".env"]:
-            if env_file.exists():
-                text = env_file.read_text(encoding="utf-8", errors="ignore")
-                port_match = re.search(r"^\s*PORT\s*=\s*(\d+)", text, re.MULTILINE)
+        # 1. Safe port discovery (Zero-Secret Policy: NEVER read actual .env files)
+        # Check compose files or public .env.example templates
+        for safe_file in [self.root_dir / "docker-compose.yml", self.root_dir / "compose.yaml", self.root_dir / ".env.example", self.root_dir / ".env.template"]:
+            if safe_file.exists():
+                text = safe_file.read_text(encoding="utf-8", errors="ignore")
+                port_match = re.search(r'["\']?(\d{4,5}):(\d{4,5})["\']?', text) or re.search(r"^\s*PORT\s*=\s*(\d+)", text, re.MULTILINE)
                 if port_match:
-                    context["detected_port"] = port_match.group(1)
+                    context["detected_port"] = port_match.group(2) if len(port_match.groups()) > 1 and port_match.group(2) else port_match.group(1)
                     break
 
         # Check .nvmrc for Node version
