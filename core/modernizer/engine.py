@@ -2,12 +2,12 @@
 DevOps Modernizer & Standards Optimizer:
 Scans existing Dockerfiles, Kubernetes manifests, CI/CD pipelines, and Terraform IaC,
 identifies anti-patterns, security risks, and inefficiencies, and upgrades them to production standards
-using Syntax-Aware AST and Gemini LLM semantic refactoring.
+using Multi-Stack Framework Detection, Syntax-Aware AST, and Gemini LLM semantic refactoring.
 """
 import os
 import re
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from pydantic import BaseModel
 
 
@@ -164,6 +164,8 @@ class DevOpsModernizer:
         content = path.read_text(encoding="utf-8", errors="ignore")
         lines = content.splitlines()
 
+        framework, user_name = self._detect_docker_framework(content)
+
         # Check 1: Root user execution (ignoring comments)
         has_user = any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in lines if not l.strip().startswith("#"))
         if not has_user:
@@ -172,9 +174,9 @@ class DevOpsModernizer:
                 technology="DOCKER",
                 rule_id="DOCKER-001",
                 severity="CRITICAL",
-                title="Container Runs as Root (UID 0)",
-                issue="Container process runs with root privileges. Breaches CIS Docker Benchmark 4.1.",
-                recommendation="Add an unprivileged non-root user (e.g. USER node or USER nobody).",
+                title=f"Container Runs as Root (Detected Stack: {framework})",
+                issue=f"Container process runs with root privileges (UID 0). Breaches CIS Docker Benchmark 4.1.",
+                recommendation=f"Add unprivileged non-root user 'USER {user_name}' matching the {framework} runtime.",
                 auto_fix_available=True,
             ))
 
@@ -196,7 +198,7 @@ class DevOpsModernizer:
         for i, line in enumerate(lines):
             if re.match(r"^\s*COPY\s+\.\s+\.", line, re.IGNORECASE) and not line.strip().startswith("#"):
                 for later_line in lines[i+1:]:
-                    if any(cmd in later_line for cmd in ["pip install", "npm install", "npm ci", "yarn install", "pnpm install"]):
+                    if any(cmd in later_line for cmd in ["pip install", "npm install", "npm ci", "yarn install", "pnpm install", "dotnet restore", "go mod download"]):
                         items.append(OptimizationItem(
                             file_path=rel_path,
                             technology="DOCKER",
@@ -204,12 +206,45 @@ class DevOpsModernizer:
                             severity="MEDIUM",
                             title="Suboptimal Layer Cache Order",
                             issue="Copying full workspace before package installation busts Docker layer cache on every code edit.",
-                            recommendation="Copy package.json / requirements.txt first, run install, then copy source code.",
+                            recommendation="Copy package/lockfile manifests first, run install, then copy source code.",
                             auto_fix_available=True
                         ))
                         break
 
         return items
+
+    def _detect_docker_framework(self, content: str) -> Tuple[str, str]:
+        """
+        Inspects the FINAL runtime stage of the Dockerfile to detect the exact technology stack
+        and return (framework_name, canonical_non_root_user).
+        """
+        lines = content.splitlines()
+        from_lines = [l.strip() for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE) and not l.strip().startswith("#")]
+        
+        if not from_lines:
+            return "Generic Linux", "nobody"
+
+        # The last FROM line defines the final container image!
+        final_from = from_lines[-1].lower()
+
+        if "nginx" in final_from:
+            return "Nginx Web Server", "nginx"
+        elif any(k in final_from for k in ["node", "bun"]):
+            return "Node.js / JavaScript", "node"
+        elif "python" in final_from:
+            return "Python Runtime", "nobody"
+        elif any(k in final_from for k in ["dotnet", "aspnet"]):
+            return ".NET / C# Runtime", "app"
+        elif any(k in final_from for k in ["golang", "scratch", "distroless"]):
+            return "Golang / Distroless", "nonroot"
+        elif any(k in final_from for k in ["php", "apache", "httpd"]):
+            return "PHP / Apache", "www-data"
+        elif any(k in final_from for k in ["openjdk", "temurin", "corretto", "java", "jre"]):
+            return "Java / JVM", "10001"
+        elif "ruby" in final_from:
+            return "Ruby Runtime", "nobody"
+        else:
+            return "Generic Container", "nobody"
 
     def _analyze_k8s(self, path: Path) -> List[OptimizationItem]:
         items = []
@@ -305,11 +340,6 @@ class DevOpsModernizer:
     # ---------------------------------------------------------------------------
 
     def _refactor_dockerfile(self, content: str, file_path: Path) -> str:
-        """
-        Refactors Dockerfile safely:
-        1. Uses Gemini LLM if API key is present for comprehensive multi-stage optimization.
-        2. Otherwise uses syntax-safe AST block parser that NEVER splits multiline instructions.
-        """
         from core.config import settings
         api_key = settings.llm_api_key or os.environ.get("GEMINI_API_KEY")
 
@@ -318,7 +348,7 @@ class DevOpsModernizer:
             if llm_result:
                 return llm_result
 
-        # Syntax-Safe Deterministic Fallback
+        # Syntax-Safe Deterministic Multi-Stack Fallback
         return self._safe_syntax_dockerfile_fix(content)
 
     def _modernize_dockerfile_with_llm(self, content: str, api_key: str) -> Optional[str]:
@@ -330,7 +360,7 @@ class DevOpsModernizer:
             prompt = f"""
 You are a Principal Cloud-Native & Container Security Engineer.
 Modernize and standardize the following Dockerfile according to strict production standards:
-1. Ensure unprivileged non-root execution (e.g. USER node for Node images, USER nobody / appuser for others with proper permissions).
+1. Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001).
 2. Maintain multi-stage builds and optimize layer caching (copy lockfiles/package files before code).
 3. Preserve all existing ports, environment variables, healthchecks, entrypoints, and build commands.
 4. DO NOT corrupt or break multiline instructions (e.g. HEALTHCHECK with line continuations).
@@ -344,7 +374,6 @@ Original Dockerfile:
                 contents=prompt,
             )
             raw = response.text.strip()
-            # Remove markdown backticks if returned
             if raw.startswith("```"):
                 raw = re.sub(r"^```[a-zA-Z]*\n", "", raw)
                 raw = re.sub(r"\n```$", "", raw)
@@ -355,48 +384,51 @@ Original Dockerfile:
     def _safe_syntax_dockerfile_fix(self, content: str) -> str:
         """
         Safely modifies Dockerfile without breaking multiline line continuations.
-        Detects appropriate non-root user (e.g. node for Node.js, nobody for generic).
+        Inspects the final stage to select the exact stack user (nginx, node, app, www-data, nobody).
         """
         raw_lines = content.splitlines()
-        
-        # 1. Detect runtime framework
-        is_node = any("node:" in l.lower() for l in raw_lines)
-        user_name = "node" if is_node else "nobody"
+        framework, user_name = self._detect_docker_framework(content)
 
         # Check if USER is already present
         if any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in raw_lines if not l.strip().startswith("#")):
             return content
 
-        # 2. Parse into logical Dockerfile instructions (grouping line continuations ending in '\')
+        # Parse into logical Dockerfile instructions (grouping line continuations ending in '\')
         instructions = []
         current_block = []
         
         for line in raw_lines:
             current_block.append(line)
-            # If line doesn't end in backslash, instruction block is complete
             if not line.rstrip().endswith("\\"):
                 instructions.append(current_block)
                 current_block = []
         if current_block:
             instructions.append(current_block)
 
-        # 3. Find the final CMD or ENTRYPOINT block that is NOT a HEALTHCHECK
+        # Find the final CMD or ENTRYPOINT block that is NOT a HEALTHCHECK
         insert_idx = -1
         for idx, block in enumerate(instructions):
             first_line = block[0].strip()
-            # Ignore comments
             if first_line.startswith("#"):
                 continue
-            # Check for top-level CMD or ENTRYPOINT
             if re.match(r"^(CMD|ENTRYPOINT)\s+", first_line, re.IGNORECASE):
                 insert_idx = idx
                 break
 
+        # Additional stack-specific optimizations:
+        extra_instructions = []
+        if framework == "Python Runtime" and not any("PYTHONUNBUFFERED" in l for l in raw_lines):
+            extra_instructions.append(["ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1"])
+
         user_instruction = [f"USER {user_name}"]
 
         if insert_idx != -1:
-            instructions.insert(insert_idx, user_instruction)
+            for extra in reversed(extra_instructions):
+                instructions.insert(insert_idx, extra)
+            instructions.insert(insert_idx + len(extra_instructions), user_instruction)
         else:
+            for extra in extra_instructions:
+                instructions.append(extra)
             instructions.append(user_instruction)
 
         # Flatten back into string
@@ -407,7 +439,6 @@ Original Dockerfile:
         return "\n".join(flattened) + "\n"
 
     def _fix_k8s(self, content: str, item: OptimizationItem) -> str:
-        # Injects standard resource limits & securityContext if missing
         if item.rule_id == "K8S-001" and "resources:" not in content:
             replacement = """        resources:
           limits:
