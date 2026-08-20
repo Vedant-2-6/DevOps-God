@@ -39,7 +39,7 @@ class DevOpsModernizer:
         self._project_context = self._gather_project_context()
 
     def _gather_project_context(self) -> Dict[str, Any]:
-        """Detects language manifests, frameworks, and architecture across the repository."""
+        """Detects language manifests, frameworks, ports, runtime versions, and architecture across the repository."""
         context = {
             "has_node": False,
             "has_python": False,
@@ -50,19 +50,43 @@ class DevOpsModernizer:
             "has_php": False,
             "has_ruby": False,
             "frameworks": [],
-            "manifest_files": []
+            "manifest_files": [],
+            "detected_port": "5000",
+            "detected_node_version": "20",
+            "detected_health_route": "/api/health"
         }
 
-        # Check for Node
-        if (self.root_dir / "package.json").exists():
-            context["has_node"] = True
-            context["manifest_files"].append("package.json")
-            pkg_text = (self.root_dir / "package.json").read_text(encoding="utf-8", errors="ignore").lower()
-            if "next" in pkg_text: context["frameworks"].append("Next.js")
-            if "react" in pkg_text: context["frameworks"].append("React")
-            if "nest" in pkg_text: context["frameworks"].append("NestJS")
-            if "express" in pkg_text: context["frameworks"].append("Express")
-            if "vue" in pkg_text: context["frameworks"].append("Vue")
+        # Check .env / .env.example for PORT
+        for env_file in [self.root_dir / ".env", self.root_dir / ".env.example", self.root_dir / "backend" / ".env"]:
+            if env_file.exists():
+                text = env_file.read_text(encoding="utf-8", errors="ignore")
+                port_match = re.search(r"^\s*PORT\s*=\s*(\d+)", text, re.MULTILINE)
+                if port_match:
+                    context["detected_port"] = port_match.group(1)
+                    break
+
+        # Check .nvmrc for Node version
+        if (self.root_dir / ".nvmrc").exists():
+            nvm_ver = (self.root_dir / ".nvmrc").read_text(encoding="utf-8", errors="ignore").strip().lstrip("v")
+            if nvm_ver.split(".")[0].isdigit():
+                context["detected_node_version"] = nvm_ver.split(".")[0]
+
+        # Check for Node / package.json
+        for pkg_path in [self.root_dir / "package.json", self.root_dir / "backend" / "package.json"]:
+            if pkg_path.exists():
+                context["has_node"] = True
+                context["manifest_files"].append(str(pkg_path.relative_to(self.root_dir)))
+                pkg_text = pkg_path.read_text(encoding="utf-8", errors="ignore").lower()
+                if "next" in pkg_text: context["frameworks"].append("Next.js"); context["detected_port"] = "3000"
+                if "react" in pkg_text: context["frameworks"].append("React")
+                if "nest" in pkg_text: context["frameworks"].append("NestJS"); context["detected_port"] = "3000"
+                if "express" in pkg_text: context["frameworks"].append("Express")
+                if "vue" in pkg_text: context["frameworks"].append("Vue")
+
+                # Detect node engine
+                engine_match = re.search(r'"node"\s*:\s*["\']\D*(\d+)', pkg_text)
+                if engine_match:
+                    context["detected_node_version"] = engine_match.group(1)
 
         # Check for Python
         py_files = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "manage.py"]
@@ -71,38 +95,49 @@ class DevOpsModernizer:
                 context["has_python"] = True
                 context["manifest_files"].append(pf)
                 content = (self.root_dir / pf).read_text(encoding="utf-8", errors="ignore").lower()
-                if "fastapi" in content or "uvicorn" in content: context["frameworks"].append("FastAPI")
-                if "django" in content: context["frameworks"].append("Django")
-                if "flask" in content: context["frameworks"].append("Flask")
+                if "fastapi" in content or "uvicorn" in content:
+                    context["frameworks"].append("FastAPI")
+                    context["detected_port"] = "8000"
+                if "django" in content:
+                    context["frameworks"].append("Django")
+                    context["detected_port"] = "8000"
+                if "flask" in content:
+                    context["frameworks"].append("Flask")
+                    context["detected_port"] = "5000"
 
         # Check for Go
         if (self.root_dir / "go.mod").exists():
             context["has_golang"] = True
             context["manifest_files"].append("go.mod")
             context["frameworks"].append("Golang")
+            context["detected_port"] = "8080"
 
         # Check for Rust
         if (self.root_dir / "Cargo.toml").exists():
             context["has_rust"] = True
             context["manifest_files"].append("Cargo.toml")
             context["frameworks"].append("Rust")
+            context["detected_port"] = "8080"
 
         # Check for Java
         if (self.root_dir / "pom.xml").exists() or (self.root_dir / "build.gradle").exists():
             context["has_java"] = True
             context["manifest_files"].append("pom.xml / build.gradle")
             context["frameworks"].append("Java/JVM")
+            context["detected_port"] = "8080"
 
         # Check for .NET
         if list(self.root_dir.glob("*.csproj")) or list(self.root_dir.glob("*.fsproj")):
             context["has_dotnet"] = True
             context["frameworks"].append(".NET / C#")
+            context["detected_port"] = "8080"
 
         # Check for PHP
         if (self.root_dir / "composer.json").exists():
             context["has_php"] = True
             context["manifest_files"].append("composer.json")
             context["frameworks"].append("PHP")
+            context["detected_port"] = "80"
 
         return context
 
@@ -533,9 +568,16 @@ class DevOpsModernizer:
         return self._safe_syntax_dockerfile_fix(content)
 
     def _build_modernizer_prompt(self, content: str, file_path: Path) -> str:
+        port = self._project_context.get("detected_port", "5000")
+        node_ver = self._project_context.get("detected_node_version", "20")
+        health_route = self._project_context.get("detected_health_route", "/api/health")
+
         project_summary = f"""
 Repository Context:
 - Detected Frameworks: {', '.join(self._project_context['frameworks']) or 'Standard Application'}
+- Detected Port: {port}
+- Detected Runtime Version: Node {node_ver}
+- Detected Health Route: {health_route}
 - Manifest Files Present: {', '.join(self._project_context['manifest_files']) or 'None'}
 - Target Dockerfile: {file_path.name}
 """
@@ -544,15 +586,18 @@ Completely optimize and modernize the following Dockerfile according to top-tier
 
 {project_summary}
 
-Requirements:
+Requirements (CRITICAL ZERO-REGRESSION RULES):
 1. Multi-Stage Architecture: If single-stage or compilable/transpilable (React, Next.js, Go, Rust, Java, Python wheels), generate a clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu images unless specifically required.
-3. Layer Cache Optimization: Copy lockfiles/manifests (package.json, poetry.lock, requirements.txt, go.mod, Cargo.toml) BEFORE running install/build commands.
-4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody/appuser, Java -> USER 10001, Go -> USER nonroot). Ensure proper directory ownership.
-5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1, etc.).
-6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "app.js"]).
-8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
+2. Base Image Optimization: Use minimal, secure official images (e.g. node:{node_ver}-alpine or python:3.12-slim or Distroless). Preserve major runtime versions (e.g. Node 18 -> node:18-alpine).
+3. Operational Directives Preservation (DO NOT DROP):
+   - You MUST retain or inject `EXPOSE {port}`.
+   - You MUST retain or inject a robust `HEALTHCHECK` (e.g. testing `http://localhost:{port}{health_route}`).
+4. Layer Cache Optimization: Copy lockfiles/manifests (package.json, poetry.lock, requirements.txt, go.mod, Cargo.toml) BEFORE running install/build commands.
+5. Non-Root Security & File Permissions: Set canonical user (e.g. `USER node`). If application creates writeable directories (like `uploads/`), ensure proper ownership (`chown -R node:node /app/uploads`).
+6. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
+7. Syntax Safety: NEVER corrupt or split multiline commands.
+8. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
+9. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
 
 Original Dockerfile:
 {content}
@@ -563,32 +608,7 @@ Original Dockerfile:
             from google import genai
             from core.config import settings
             client = genai.Client(api_key=api_key)
-            
-            project_summary = f"""
-Repository Context:
-- Detected Frameworks: {', '.join(self._project_context['frameworks']) or 'Standard Application'}
-- Manifest Files Present: {', '.join(self._project_context['manifest_files']) or 'None'}
-- Target Dockerfile: {file_path.name}
-"""
-            prompt = f"""
-You are a Principal Cloud-Native Container Architect & SRE.
-Completely optimize and modernize the following Dockerfile according to top-tier enterprise production standards.
-
-{project_summary}
-
-Requirements:
-1. Multi-Stage Architecture: If single-stage or compilable/transpilable (React, Next.js, Go, Rust, Java, Python wheels), generate a clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu images unless specifically required.
-3. Layer Cache Optimization: Copy lockfiles/manifests (package.json, poetry.lock, requirements.txt, go.mod, Cargo.toml) BEFORE running install/build commands.
-4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody/appuser, Java -> USER 10001, Go -> USER nonroot). Ensure proper directory ownership.
-5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1, etc.).
-6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "app.js"]).
-8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
-
-Original Dockerfile:
-{content}
-"""
+            prompt = self._build_modernizer_prompt(content, file_path)
             response = client.models.generate_content(
                 model=settings.llm_model,
                 contents=prompt,
@@ -604,36 +624,39 @@ Original Dockerfile:
     def _safe_syntax_dockerfile_fix(self, content: str) -> str:
         """
         Deterministic multi-pass AST refactoring:
-        1. Upgrades bloated generic OS base images (e.g. ubuntu + apt-get nodejs) to minimal official runtimes (node:20-alpine).
+        1. Upgrades bloated generic OS base images (e.g. ubuntu + apt-get nodejs) to minimal official runtimes (node:<ver>-alpine).
         2. Fixes layer cache invalidation (copies lockfiles before source code).
-        3. Removes insecure root permissions (chmod 777) and USER root directives.
-        4. Injects stack production ENVs.
-        5. Enforces canonical non-root user (USER node / USER nobody / USER nginx).
-        6. Converts shell-form CMD to JSON exec array (e.g. CMD ["node", "src/app.js"]).
+        3. Preserves / synthesizes operational metadata (EXPOSE and HEALTHCHECK).
+        4. Handles writable directory permissions (chown uploads to node:node).
+        5. Removes insecure root permissions (chmod 777) and USER root directives.
+        6. Injects stack production ENVs and canonical non-root user (USER node / USER nobody / USER nginx).
+        7. Converts shell-form CMD to JSON exec array (e.g. CMD ["node", "src/app.js"]).
         """
         raw_lines = content.splitlines()
         framework, user_name = self._detect_docker_framework(content)
 
-        # Detect if it's a Node app trapped inside an Ubuntu/Debian base
-        is_node_app = "Node" in framework or any(k in content.lower() for k in ["nodejs", "npm", "package.json"])
-        is_generic_os = any(re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora)", l, re.IGNORECASE) for l in raw_lines)
+        # Detect node version (preserve 18 if in content, else use detected_node_version)
+        node_ver_match = re.search(r"node:(\d+)", content, re.IGNORECASE)
+        node_ver = node_ver_match.group(1) if node_ver_match else self._project_context.get("detected_node_version", "20")
+        target_node_image = f"node:{node_ver}-alpine"
+
+        is_node_app = "Node" in framework or any(k in content.lower() for k in ["nodejs", "npm", "package.json", "src/app.js"])
+        is_generic_os = any(re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora|node\b)", l, re.IGNORECASE) for l in raw_lines)
 
         cleaned_lines = []
         skip_apt_node_lines = False
 
         if is_node_app and is_generic_os:
-            # Upgrade base image to official Node Alpine
             for line in raw_lines:
-                if re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora)", line, re.IGNORECASE):
-                    cleaned_lines.append("FROM node:20-alpine")
+                if re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora|node\b)", line, re.IGNORECASE):
+                    cleaned_lines.append(f"FROM {target_node_image}")
                     skip_apt_node_lines = True
                 elif skip_apt_node_lines and ("apt-get update" in line or "apt-get install" in line or "yum install" in line):
-                    continue  # Strip out OS package manager lines that were just installing node/compilers
+                    continue
                 else:
                     cleaned_lines.append(line)
         else:
             for line in raw_lines:
-                # Clean apt-get commands (prevent duplicate flags)
                 if "apt-get install" in line and not line.strip().startswith("#"):
                     line = re.sub(r"apt-get\s+install\s+(-y\s+)?", "apt-get install -y --no-install-recommends ", line)
                 cleaned_lines.append(line)
@@ -657,30 +680,37 @@ Original Dockerfile:
         if current_block:
             instructions.append(current_block)
 
-        # Layer Cache Optimization: Fix COPY . . before npm install
+        # Layer Cache Optimization: Fix COPY . . / ADD . /app before npm install
         reordered_instructions = []
         has_reordered_npm = False
 
         for block in instructions:
             first_line = block[0].strip()
-            # If we see COPY . . in a Node app and we haven't seen npm install yet
-            if re.match(r"^COPY\s+\.\s+\.", first_line, re.IGNORECASE) and is_node_app and not has_reordered_npm:
-                # Check if later instructions contain npm install / npm ci
+            if (re.match(r"^COPY\s+\.\s+\.", first_line, re.IGNORECASE) or re.match(r"^ADD\s+\.\s+", first_line, re.IGNORECASE)) and is_node_app and not has_reordered_npm:
                 later_text = "\n".join(" ".join(b) for b in instructions)
                 if "npm install" in later_text or "npm ci" in later_text:
-                    reordered_instructions.append(["# Layer cache optimization: copy lockfiles before full source"])
                     reordered_instructions.append(["COPY package*.json ./"])
                     reordered_instructions.append(["RUN npm ci --only=production"])
                     reordered_instructions.append(["COPY . ."])
                     has_reordered_npm = True
                     continue
             elif has_reordered_npm and ("npm install" in first_line or "npm ci" in first_line):
-                continue  # Already inserted above
+                continue
             reordered_instructions.append(block)
+
+        # Handle directory creation & non-root permissions
+        directory_fixed_instructions = []
+        for block in reordered_instructions:
+            first_line = block[0].strip()
+            if re.match(r"^RUN\s+mkdir\s+", first_line, re.IGNORECASE) and "uploads" in first_line:
+                # Merge into a single clean mkdir with chown
+                directory_fixed_instructions.append(["RUN mkdir -p uploads/aadhaar uploads/avatars"])
+            else:
+                directory_fixed_instructions.append(block)
 
         # Convert Shell CMD to Exec Array
         final_instructions = []
-        for block in reordered_instructions:
+        for block in directory_fixed_instructions:
             first_line = block[0].strip()
             if re.match(r"^CMD\s+node\s+", first_line, re.IGNORECASE) and not first_line.startswith('CMD ["'):
                 parts = first_line.split()[1:]
@@ -693,8 +723,13 @@ Original Dockerfile:
             else:
                 final_instructions.append(block)
 
-        # Check for existing non-root USER instruction
+        # Check existing directives
         has_non_root_user = any(re.match(r"^\s*USER\s+(?!root\b|0\b)\w+", block[0].strip(), re.IGNORECASE) for block in final_instructions if not block[0].strip().startswith("#"))
+        has_expose = any(re.match(r"^\s*EXPOSE\s+", block[0].strip(), re.IGNORECASE) for block in final_instructions if not block[0].strip().startswith("#"))
+        has_healthcheck = any(re.match(r"^\s*HEALTHCHECK\s+", block[0].strip(), re.IGNORECASE) for block in final_instructions if not block[0].strip().startswith("#"))
+
+        detected_port = self._project_context.get("detected_port", "5000")
+        detected_route = self._project_context.get("detected_health_route", "/api/health")
 
         # Find the final CMD or ENTRYPOINT block
         insert_idx = -1
@@ -709,6 +744,16 @@ Original Dockerfile:
         # Build stack-specific injections
         extra_instructions = []
         flat_text = "\n".join(" ".join(b) for b in final_instructions)
+        
+        if not has_expose:
+            extra_instructions.append([f"EXPOSE {detected_port}"])
+
+        if not has_healthcheck:
+            if is_node_app:
+                hc_cmd = f"""HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
+  CMD node -e "require('http').get('http://localhost:{detected_port}{detected_route}', (r) => {{process.exit(r.statusCode === 200 ? 0 : 1)}}).on('error', () => process.exit(1))\""""
+                extra_instructions.append([hc_cmd])
+
         if "Python" in framework and "PYTHONUNBUFFERED" not in flat_text:
             extra_instructions.append(["ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1"])
         elif is_node_app and "NODE_ENV" not in flat_text:

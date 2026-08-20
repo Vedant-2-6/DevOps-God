@@ -88,6 +88,10 @@ class AIAgentBridge:
         return None
 
     def _build_batch_prompt(self, files_map: Dict[str, str], project_context: Dict[str, Any]) -> str:
+        port = project_context.get("detected_port", "5000")
+        node_ver = project_context.get("detected_node_version", "20")
+        health_route = project_context.get("detected_health_route", "/api/health")
+
         files_section = ""
         for name, content in files_map.items():
             files_section += f"\n--- FILE: {name} ---\n{content}\n"
@@ -97,16 +101,22 @@ Completely optimize and modernize all {len(files_map)} Dockerfiles in this proje
 
 Repository Context:
 - Detected Frameworks: {', '.join(project_context.get('frameworks', [])) or 'Standard Multi-Service App'}
+- Detected Port: {port}
+- Detected Runtime Version: Node {node_ver}
+- Detected Health Route: {health_route}
 - Manifest Files Present: {', '.join(project_context.get('manifest_files', [])) or 'None'}
 
-Requirements:
+Requirements (CRITICAL ZERO-REGRESSION RULES):
 1. Multi-Stage Architecture: If single-stage or compilable (React, Next.js, Go, Rust, Java), generate clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal official images (Alpine, Debian Slim, or Distroless). Avoid bloated Ubuntu/Debian base images.
-3. Layer Cache Optimization: Copy package/lockfiles before running install commands.
-4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot).
-5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
-6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
+2. Base Image Optimization: Use minimal official images (Alpine, Debian Slim, or Distroless). Preserve exact major runtime versions (e.g. Node 18 -> node:18-alpine, Node 20 -> node:20-alpine) so application dependencies are never broken.
+3. Operational Directives Preservation (DO NOT DROP):
+   - You MUST retain or inject `EXPOSE {port}`.
+   - You MUST retain or inject a robust `HEALTHCHECK` (e.g. testing `http://localhost:{port}{health_route}`).
+4. Layer Cache Optimization: Copy package/lockfiles before running install commands.
+5. Non-Root Security & File Permissions: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot). If application creates directories (e.g. uploads), ensure proper ownership.
+6. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
+7. Syntax Safety: NEVER corrupt or split multiline commands.
+8. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
 
 --- INPUT DOCKERFILES ---
 {files_section}
@@ -121,23 +131,33 @@ Output ONLY the tagged blocks. Do not add conversational text or markdown codebl
 """
 
     def _build_single_file_prompt(self, file_name: str, content: str, project_context: Dict[str, Any]) -> str:
+        port = project_context.get("detected_port", "5000")
+        node_ver = project_context.get("detected_node_version", "20")
+        health_route = project_context.get("detected_health_route", "/api/health")
+
         return f"""You are a Principal Cloud-Native Container Architect & SRE.
 Completely optimize and modernize the following Dockerfile according to top-tier enterprise production standards.
 
 Repository Context:
 - Detected Frameworks: {', '.join(project_context.get('frameworks', [])) or 'Standard Application'}
+- Detected Port: {port}
+- Detected Runtime Version: Node {node_ver}
+- Detected Health Route: {health_route}
 - Manifest Files Present: {', '.join(project_context.get('manifest_files', [])) or 'None'}
 - Target Dockerfile: {file_name}
 
-Requirements:
+Requirements (CRITICAL ZERO-REGRESSION RULES):
 1. Multi-Stage Architecture: If single-stage or compilable (React, Next.js, Go, Rust, Java), generate clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu base images.
-3. Layer Cache Optimization: Copy lockfiles/manifests before running install/build commands.
-4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot).
-5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
-6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
-8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
+2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Preserve exact major runtime versions (e.g. Node 18 -> node:18-alpine, Node 20 -> node:20-alpine) so application dependencies are never broken.
+3. Operational Directives Preservation (DO NOT DROP):
+   - You MUST retain or inject `EXPOSE {port}`.
+   - You MUST retain or inject a robust `HEALTHCHECK` (e.g. testing `http://localhost:{port}{health_route}`).
+4. Layer Cache Optimization: Copy lockfiles/manifests before running install/build commands.
+5. Non-Root Security & File Permissions: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot). If application creates directories (e.g. uploads), ensure proper ownership.
+6. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
+7. Syntax Safety: NEVER corrupt or split multiline commands.
+8. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
+9. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
 
 Original Dockerfile:
 {content}
