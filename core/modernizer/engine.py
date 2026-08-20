@@ -1,8 +1,8 @@
 """
-DevOps Modernizer & Standards Optimizer:
-Scans existing Dockerfiles, Kubernetes manifests, CI/CD pipelines, and Terraform IaC,
-identifies anti-patterns, security risks, and inefficiencies, and upgrades them to production standards
-using Multi-Stack Framework Detection, Syntax-Aware AST, and Gemini LLM semantic refactoring.
+DevOps Modernizer & Universal Standards Optimizer:
+Enterprise-grade platform engineering engine that scans, optimizes, and standardizes
+container builds, Kubernetes manifests, CI/CD pipelines, and Terraform IaC across all technologies
+using Project Context Analysis, Syntax-Aware AST, and Gemini LLM semantic refactoring.
 """
 import os
 import re
@@ -30,21 +30,96 @@ class ModernizeReport(BaseModel):
     optimizations: List[OptimizationItem]
     health_score_before: int
     health_score_after: int
+    detected_stacks: Dict[str, str] = {}
 
 
 class DevOpsModernizer:
     def __init__(self, root_dir: str = "."):
         self.root_dir = Path(root_dir)
+        self._project_context = self._gather_project_context()
+
+    def _gather_project_context(self) -> Dict[str, Any]:
+        """Detects language manifests, frameworks, and architecture across the repository."""
+        context = {
+            "has_node": False,
+            "has_python": False,
+            "has_golang": False,
+            "has_rust": False,
+            "has_java": False,
+            "has_dotnet": False,
+            "has_php": False,
+            "has_ruby": False,
+            "frameworks": [],
+            "manifest_files": []
+        }
+
+        # Check for Node
+        if (self.root_dir / "package.json").exists():
+            context["has_node"] = True
+            context["manifest_files"].append("package.json")
+            pkg_text = (self.root_dir / "package.json").read_text(encoding="utf-8", errors="ignore").lower()
+            if "next" in pkg_text: context["frameworks"].append("Next.js")
+            if "react" in pkg_text: context["frameworks"].append("React")
+            if "nest" in pkg_text: context["frameworks"].append("NestJS")
+            if "express" in pkg_text: context["frameworks"].append("Express")
+            if "vue" in pkg_text: context["frameworks"].append("Vue")
+
+        # Check for Python
+        py_files = ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "manage.py"]
+        for pf in py_files:
+            if (self.root_dir / pf).exists():
+                context["has_python"] = True
+                context["manifest_files"].append(pf)
+                content = (self.root_dir / pf).read_text(encoding="utf-8", errors="ignore").lower()
+                if "fastapi" in content or "uvicorn" in content: context["frameworks"].append("FastAPI")
+                if "django" in content: context["frameworks"].append("Django")
+                if "flask" in content: context["frameworks"].append("Flask")
+
+        # Check for Go
+        if (self.root_dir / "go.mod").exists():
+            context["has_golang"] = True
+            context["manifest_files"].append("go.mod")
+            context["frameworks"].append("Golang")
+
+        # Check for Rust
+        if (self.root_dir / "Cargo.toml").exists():
+            context["has_rust"] = True
+            context["manifest_files"].append("Cargo.toml")
+            context["frameworks"].append("Rust")
+
+        # Check for Java
+        if (self.root_dir / "pom.xml").exists() or (self.root_dir / "build.gradle").exists():
+            context["has_java"] = True
+            context["manifest_files"].append("pom.xml / build.gradle")
+            context["frameworks"].append("Java/JVM")
+
+        # Check for .NET
+        if list(self.root_dir.glob("*.csproj")) or list(self.root_dir.glob("*.fsproj")):
+            context["has_dotnet"] = True
+            context["frameworks"].append(".NET / C#")
+
+        # Check for PHP
+        if (self.root_dir / "composer.json").exists():
+            context["has_php"] = True
+            context["manifest_files"].append("composer.json")
+            context["frameworks"].append("PHP")
+
+        return context
 
     def scan(self) -> ModernizeReport:
         items: List[OptimizationItem] = []
         files_inspected = 0
+        detected_stacks: Dict[str, str] = {}
 
         # 1. Scan Dockerfiles
         dockerfiles = self._find_files(["Dockerfile*", "*.dockerfile"])
         for df in dockerfiles:
             files_inspected += 1
-            items.extend(self._analyze_dockerfile(df))
+            rel_df = str(df.relative_to(self.root_dir))
+            content = df.read_text(encoding="utf-8", errors="ignore")
+            framework, user_name = self._detect_docker_framework(content)
+            detected_stacks[rel_df] = framework
+            items.extend(self._analyze_dockerfile(df, framework, user_name))
 
         # Check for missing .dockerignore if any Dockerfile exists
         if dockerfiles and not (self.root_dir / ".dockerignore").exists():
@@ -54,16 +129,16 @@ class DevOpsModernizer:
                 rule_id="DOCKER-005",
                 severity="HIGH",
                 title="Missing .dockerignore",
-                issue="No .dockerignore file found. Sensitive files (.env, .git, keys, node_modules) may leak into container builds.",
-                recommendation="Create a standardized .dockerignore file.",
+                issue="No .dockerignore file found. Sensitive files (.env, .git, keys, node_modules, build cache) may leak into container images.",
+                recommendation="Create a comprehensive, production-grade .dockerignore file.",
                 auto_fix_available=True,
                 original_snippet="[MISSING]",
-                optimized_snippet=".git\n.env*\n__pycache__\n*.pyc\nnode_modules\n*.log\n.DS_Store\ncoverage\n"
+                optimized_snippet=".git\n.github\n.env*\n__pycache__\n*.pyc\n*.pyo\nnode_modules\n*.log\n.DS_Store\ncoverage\n.pytest_cache\ndist\nbuild\ntmp\n"
             ))
 
         # 2. Scan Kubernetes manifests
         for k8s_file in self._find_files(["*.yaml", "*.yml"]):
-            if "k8s" in str(k8s_file) or "manifest" in str(k8s_file) or "deploy" in str(k8s_file):
+            if any(k in str(k8s_file).lower() for k in ["k8s", "manifest", "deploy", "service", "helm"]):
                 files_inspected += 1
                 items.extend(self._analyze_k8s(k8s_file))
 
@@ -77,7 +152,6 @@ class DevOpsModernizer:
             files_inspected += 1
             items.extend(self._analyze_terraform(tf_file))
 
-        # Calculate standardization score (100 base, deductions for issues)
         deductions = sum(
             15 if i.severity == "CRITICAL" else 10 if i.severity == "HIGH" else 5
             for i in items
@@ -90,7 +164,8 @@ class DevOpsModernizer:
             optimizations_found=len(items),
             optimizations=items,
             health_score_before=score_before,
-            health_score_after=score_after
+            health_score_after=score_after,
+            detected_stacks=detected_stacks
         )
 
     def apply_fixes(self) -> Dict[str, Any]:
@@ -149,74 +224,13 @@ class DevOpsModernizer:
         }
 
     # ---------------------------------------------------------------------------
-    # Parsers & Analyzers
+    # Universal Framework & Stack Detector
     # ---------------------------------------------------------------------------
-
-    def _find_files(self, patterns: List[str]) -> List[Path]:
-        results = []
-        for p in patterns:
-            results.extend(self.root_dir.glob(p))
-        return sorted(list(set(results)))
-
-    def _analyze_dockerfile(self, path: Path) -> List[OptimizationItem]:
-        items = []
-        rel_path = str(path.relative_to(self.root_dir))
-        content = path.read_text(encoding="utf-8", errors="ignore")
-        lines = content.splitlines()
-
-        framework, user_name = self._detect_docker_framework(content)
-
-        # Check 1: Root user execution (ignoring comments)
-        has_user = any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in lines if not l.strip().startswith("#"))
-        if not has_user:
-            items.append(OptimizationItem(
-                file_path=rel_path,
-                technology="DOCKER",
-                rule_id="DOCKER-001",
-                severity="CRITICAL",
-                title=f"Container Runs as Root (Detected Stack: {framework})",
-                issue=f"Container process runs with root privileges (UID 0). Breaches CIS Docker Benchmark 4.1.",
-                recommendation=f"Add unprivileged non-root user 'USER {user_name}' matching the {framework} runtime.",
-                auto_fix_available=True,
-            ))
-
-        # Check 2: Single-stage build (bloat/CVE exposure)
-        from_lines = [l for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE) and not l.strip().startswith("#")]
-        if len(from_lines) == 1 and not re.search(r"as\s+builder", from_lines[0], re.IGNORECASE):
-            items.append(OptimizationItem(
-                file_path=rel_path,
-                technology="DOCKER",
-                rule_id="DOCKER-002",
-                severity="HIGH",
-                title="Single-Stage Build Detected (Image Bloat)",
-                issue="Single-stage builds carry build dependencies, compilers, and source cache into production images.",
-                recommendation="Split into multi-stage build: builder stage for compilation and slim runtime stage.",
-                auto_fix_available=True
-            ))
-
-        # Check 3: Inefficient Layer Caching (COPY . . before dependency install)
-        for i, line in enumerate(lines):
-            if re.match(r"^\s*COPY\s+\.\s+\.", line, re.IGNORECASE) and not line.strip().startswith("#"):
-                for later_line in lines[i+1:]:
-                    if any(cmd in later_line for cmd in ["pip install", "npm install", "npm ci", "yarn install", "pnpm install", "dotnet restore", "go mod download"]):
-                        items.append(OptimizationItem(
-                            file_path=rel_path,
-                            technology="DOCKER",
-                            rule_id="DOCKER-003",
-                            severity="MEDIUM",
-                            title="Suboptimal Layer Cache Order",
-                            issue="Copying full workspace before package installation busts Docker layer cache on every code edit.",
-                            recommendation="Copy package/lockfile manifests first, run install, then copy source code.",
-                            auto_fix_available=True
-                        ))
-                        break
-
-        return items
 
     def _detect_docker_framework(self, content: str) -> Tuple[str, str]:
         """
-        Inspects the FINAL runtime stage of the Dockerfile to detect the exact technology stack
-        and return (framework_name, canonical_non_root_user).
+        Inspects the FINAL runtime stage of the Dockerfile and cross-references project signals
+        to return (detected_framework_name, canonical_non_root_user).
         """
         lines = content.splitlines()
         from_lines = [l.strip() for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE) and not l.strip().startswith("#")]
@@ -224,27 +238,148 @@ class DevOpsModernizer:
         if not from_lines:
             return "Generic Linux", "nobody"
 
-        # The last FROM line defines the final container image!
         final_from = from_lines[-1].lower()
 
+        # Nginx Web Server / React Frontend
         if "nginx" in final_from:
-            return "Nginx Web Server", "nginx"
-        elif any(k in final_from for k in ["node", "bun"]):
-            return "Node.js / JavaScript", "node"
+            return "Nginx Web Server / Static Frontend", "nginx"
+        
+        # Node.js / Bun / Deno
+        elif any(k in final_from for k in ["node", "bun", "deno"]):
+            sub = "Next.js" if "Next.js" in self._project_context["frameworks"] else "Node.js"
+            return f"{sub} Runtime", "node"
+        
+        # Python (FastAPI / Django / Flask / Machine Learning)
         elif "python" in final_from:
-            return "Python Runtime", "nobody"
+            sub = "FastAPI" if "FastAPI" in self._project_context["frameworks"] else ("Django" if "Django" in self._project_context["frameworks"] else "Python")
+            return f"{sub} Runtime", "nobody"
+        
+        # .NET / C#
         elif any(k in final_from for k in ["dotnet", "aspnet"]):
-            return ".NET / C# Runtime", "app"
+            return ".NET / ASP.NET Core", "app"
+        
+        # Golang / Distroless / Scratch
         elif any(k in final_from for k in ["golang", "scratch", "distroless"]):
-            return "Golang / Distroless", "nonroot"
+            return "Golang Distroless", "nonroot"
+        
+        # PHP / Apache / FrankenPHP
         elif any(k in final_from for k in ["php", "apache", "httpd"]):
             return "PHP / Apache", "www-data"
-        elif any(k in final_from for k in ["openjdk", "temurin", "corretto", "java", "jre"]):
-            return "Java / JVM", "10001"
+        
+        # Java / JVM / Spring Boot / Quarkus
+        elif any(k in final_from for k in ["openjdk", "temurin", "corretto", "java", "jre", "maven", "gradle"]):
+            return "Java / Spring Boot", "10001"
+        
+        # Rust
+        elif "rust" in final_from or self._project_context["has_rust"]:
+            return "Rust Native Binary", "nobody"
+        
+        # Ruby
         elif "ruby" in final_from:
-            return "Ruby Runtime", "nobody"
+            return "Ruby / Rails", "nobody"
+        
         else:
-            return "Generic Container", "nobody"
+            return "Containerized Application", "nobody"
+
+    # ---------------------------------------------------------------------------
+    # Deep Analysis Rules
+    # ---------------------------------------------------------------------------
+
+    def _analyze_dockerfile(self, path: Path, framework: str, user_name: str) -> List[OptimizationItem]:
+        items = []
+        rel_path = str(path.relative_to(self.root_dir))
+        content = path.read_text(encoding="utf-8", errors="ignore")
+        lines = content.splitlines()
+
+        # Check 1: Root user execution
+        has_user = any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in lines if not l.strip().startswith("#"))
+        if not has_user:
+            items.append(OptimizationItem(
+                file_path=rel_path,
+                technology="DOCKER",
+                rule_id="DOCKER-001",
+                severity="CRITICAL",
+                title=f"Container Runs as Root (Stack: {framework})",
+                issue=f"Container process runs with root privileges (UID 0). Violates CIS Docker Benchmark 4.1.",
+                recommendation=f"Add unprivileged non-root user 'USER {user_name}' matching {framework}.",
+                auto_fix_available=True,
+            ))
+
+        # Check 2: Single-stage build (Image Bloat / Source Leak)
+        from_lines = [l for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE) and not l.strip().startswith("#")]
+        if len(from_lines) == 1 and not re.search(r"as\s+builder", from_lines[0], re.IGNORECASE):
+            # If it's a compiled/transpiled language (TypeScript, React, Go, Rust, Java), single stage is bad
+            items.append(OptimizationItem(
+                file_path=rel_path,
+                technology="DOCKER",
+                rule_id="DOCKER-002",
+                severity="HIGH",
+                title=f"Single-Stage Build Detected ({framework})",
+                issue="Single-stage build leaves compilers, devDependencies, and source caches inside the production image.",
+                recommendation="Split into multi-stage build: builder stage for compilation and minimal runtime stage.",
+                auto_fix_available=True
+            ))
+
+        # Check 3: Inefficient Layer Caching
+        for i, line in enumerate(lines):
+            if re.match(r"^\s*COPY\s+\.\s+\.", line, re.IGNORECASE) and not line.strip().startswith("#"):
+                for later_line in lines[i+1:]:
+                    if any(cmd in later_line for cmd in ["pip install", "npm install", "npm ci", "yarn install", "pnpm install", "dotnet restore", "go mod download", "cargo build"]):
+                        items.append(OptimizationItem(
+                            file_path=rel_path,
+                            technology="DOCKER",
+                            rule_id="DOCKER-003",
+                            severity="MEDIUM",
+                            title="Suboptimal Layer Cache Invalidation",
+                            issue="Copying full application source before dependency installation busts Docker build cache on every code change.",
+                            recommendation="Copy package/lockfile manifests first, run install, then copy source code.",
+                            auto_fix_available=True
+                        ))
+                        break
+
+        # Check 4: Unpinned Base Image Tag
+        for line in from_lines:
+            if ":latest" in line or not re.search(r":[\w\.\-]+", line):
+                items.append(OptimizationItem(
+                    file_path=rel_path,
+                    technology="DOCKER",
+                    rule_id="DOCKER-004",
+                    severity="MEDIUM",
+                    title="Unpinned Base Image Tag (:latest)",
+                    issue="Using :latest or unpinned image tags causes non-deterministic builds and sudden breaking changes.",
+                    recommendation="Pin image to specific immutable version/digest (e.g. node:20-alpine or python:3.12-slim).",
+                    auto_fix_available=False
+                ))
+
+        # Check 5: Inefficient Package Manager commands (apt-get without cleanup)
+        for line in lines:
+            if "apt-get install" in line and ("--no-install-recommends" not in line or "rm -rf /var/lib/apt/lists" not in line):
+                items.append(OptimizationItem(
+                    file_path=rel_path,
+                    technology="DOCKER",
+                    rule_id="DOCKER-006",
+                    severity="LOW",
+                    title="Unoptimized apt-get Package Installation",
+                    issue="Installing debian packages without --no-install-recommends and list cleanup bloats image by 50MB+.",
+                    recommendation="Add --no-install-recommends and rm -rf /var/lib/apt/lists/* to apt-get RUN steps.",
+                    auto_fix_available=True
+                ))
+                break
+
+        # Check 6: Missing Standard Runtime Environment Variables
+        if "Python" in framework and not any("PYTHONUNBUFFERED" in l for l in lines):
+            items.append(OptimizationItem(
+                file_path=rel_path,
+                technology="DOCKER",
+                rule_id="DOCKER-007",
+                severity="LOW",
+                title="Missing Python Standard Production Flags",
+                issue="Python stdout/stderr buffering in containers can delay critical error logs.",
+                recommendation="Set ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1.",
+                auto_fix_available=True
+            ))
+
+        return items
 
     def _analyze_k8s(self, path: Path) -> List[OptimizationItem]:
         items = []
@@ -300,7 +435,6 @@ class DevOpsModernizer:
         rel_path = str(path.relative_to(self.root_dir))
         content = path.read_text(encoding="utf-8", errors="ignore")
 
-        # Check 1: Missing DevSecOps Security Gate
         if "godops audit" not in content and "trivy" not in content and "checkov" not in content:
             items.append(OptimizationItem(
                 file_path=rel_path,
@@ -320,7 +454,6 @@ class DevOpsModernizer:
         rel_path = str(path.relative_to(self.root_dir))
         content = path.read_text(encoding="utf-8", errors="ignore")
 
-        # Check 1: Unencrypted S3 buckets
         if "aws_s3_bucket" in content and "server_side_encryption_configuration" not in content:
             items.append(OptimizationItem(
                 file_path=rel_path,
@@ -336,35 +469,49 @@ class DevOpsModernizer:
         return items
 
     # ---------------------------------------------------------------------------
-    # High-Precision Fix Implementations
+    # Deep Refactoring Engine (AI-Powered with Deterministic Fallback)
     # ---------------------------------------------------------------------------
 
     def _refactor_dockerfile(self, content: str, file_path: Path) -> str:
         from core.config import settings
         api_key = settings.llm_api_key or os.environ.get("GEMINI_API_KEY")
 
+        # 1. Try Gemini LLM for deep, full-context semantic modernization
         if api_key:
-            llm_result = self._modernize_dockerfile_with_llm(content, api_key)
+            llm_result = self._modernize_dockerfile_with_llm(content, file_path, api_key)
             if llm_result:
                 return llm_result
 
-        # Syntax-Safe Deterministic Multi-Stack Fallback
+        # 2. Comprehensive Deterministic AST Refactorer
         return self._safe_syntax_dockerfile_fix(content)
 
-    def _modernize_dockerfile_with_llm(self, content: str, api_key: str) -> Optional[str]:
+    def _modernize_dockerfile_with_llm(self, content: str, file_path: Path, api_key: str) -> Optional[str]:
         try:
             from google import genai
             from core.config import settings
             client = genai.Client(api_key=api_key)
             
+            project_summary = f"""
+Repository Context:
+- Detected Frameworks: {', '.join(self._project_context['frameworks']) or 'Standard Application'}
+- Manifest Files Present: {', '.join(self._project_context['manifest_files']) or 'None'}
+- Target Dockerfile: {file_path.name}
+"""
             prompt = f"""
-You are a Principal Cloud-Native & Container Security Engineer.
-Modernize and standardize the following Dockerfile according to strict production standards:
-1. Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001).
-2. Maintain multi-stage builds and optimize layer caching (copy lockfiles/package files before code).
-3. Preserve all existing ports, environment variables, healthchecks, entrypoints, and build commands.
-4. DO NOT corrupt or break multiline instructions (e.g. HEALTHCHECK with line continuations).
-5. Output ONLY the raw updated Dockerfile code without markdown codeblocks or explanations.
+You are a Principal Cloud-Native Container Architect & SRE.
+Completely optimize and modernize the following Dockerfile according to top-tier enterprise production standards.
+
+{project_summary}
+
+Requirements:
+1. Multi-Stage Architecture: If single-stage or compilable/transpilable (React, Next.js, Go, Rust, Java, Python wheels), generate a clean builder stage and minimal runtime stage.
+2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu images unless specifically required.
+3. Layer Cache Optimization: Copy lockfiles/manifests (package.json, poetry.lock, requirements.txt, go.mod, Cargo.toml) BEFORE running install/build commands.
+4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody/appuser, Java -> USER 10001, Go -> USER nonroot). Ensure proper directory ownership.
+5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1, etc.).
+6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
+7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "app.js"]).
+8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
 
 Original Dockerfile:
 {content}
@@ -383,21 +530,27 @@ Original Dockerfile:
 
     def _safe_syntax_dockerfile_fix(self, content: str) -> str:
         """
-        Safely modifies Dockerfile without breaking multiline line continuations.
-        Inspects the final stage to select the exact stack user (nginx, node, app, www-data, nobody).
+        Deterministic multi-pass AST refactoring:
+        1. Fixes apt-get cleanups.
+        2. Injects stack production ENVs.
+        3. Injects canonical non-root user before top-level CMD without breaking multiline blocks.
         """
         raw_lines = content.splitlines()
         framework, user_name = self._detect_docker_framework(content)
 
-        # Check if USER is already present
-        if any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in raw_lines if not l.strip().startswith("#")):
-            return content
+        # 1. Clean apt-get commands
+        cleaned_lines = []
+        for line in raw_lines:
+            if "apt-get install" in line and "--no-install-recommends" not in line and not line.strip().startswith("#"):
+                line = line.replace("apt-get install -y", "apt-get install -y --no-install-recommends")
+                line = line.replace("apt-get install", "apt-get install -y --no-install-recommends")
+            cleaned_lines.append(line)
 
-        # Parse into logical Dockerfile instructions (grouping line continuations ending in '\')
+        # 2. Parse into logical Dockerfile instructions (grouping multiline continuation blocks '\')
         instructions = []
         current_block = []
         
-        for line in raw_lines:
+        for line in cleaned_lines:
             current_block.append(line)
             if not line.rstrip().endswith("\\"):
                 instructions.append(current_block)
@@ -405,7 +558,10 @@ Original Dockerfile:
         if current_block:
             instructions.append(current_block)
 
-        # Find the final CMD or ENTRYPOINT block that is NOT a HEALTHCHECK
+        # 3. Check for existing USER instruction
+        has_user = any(re.match(r"^\s*USER\s+", block[0].strip(), re.IGNORECASE) for block in instructions if not block[0].strip().startswith("#"))
+
+        # 4. Find the final CMD or ENTRYPOINT block
         insert_idx = -1
         for idx, block in enumerate(instructions):
             first_line = block[0].strip()
@@ -415,21 +571,24 @@ Original Dockerfile:
                 insert_idx = idx
                 break
 
-        # Additional stack-specific optimizations:
+        # 5. Build stack-specific injections
         extra_instructions = []
-        if framework == "Python Runtime" and not any("PYTHONUNBUFFERED" in l for l in raw_lines):
+        if "Python" in framework and not any("PYTHONUNBUFFERED" in l for l in raw_lines):
             extra_instructions.append(["ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1"])
+        elif "Node" in framework and not any("NODE_ENV" in l for l in raw_lines):
+            extra_instructions.append(["ENV NODE_ENV=production"])
 
-        user_instruction = [f"USER {user_name}"]
+        if not has_user:
+            extra_instructions.append([f"USER {user_name}"])
 
-        if insert_idx != -1:
-            for extra in reversed(extra_instructions):
-                instructions.insert(insert_idx, extra)
-            instructions.insert(insert_idx + len(extra_instructions), user_instruction)
-        else:
-            for extra in extra_instructions:
-                instructions.append(extra)
-            instructions.append(user_instruction)
+        # Insert before final CMD
+        if extra_instructions:
+            if insert_idx != -1:
+                for extra in reversed(extra_instructions):
+                    instructions.insert(insert_idx, extra)
+            else:
+                for extra in extra_instructions:
+                    instructions.append(extra)
 
         # Flatten back into string
         flattened = []
@@ -467,3 +626,9 @@ Original Dockerfile:
 """
             return re.sub(r"(\s+- uses: actions/checkout.*?\n)", r"\1" + step, content, count=1)
         return content
+
+    def _find_files(self, patterns: List[str]) -> List[Path]:
+        results = []
+        for p in patterns:
+            results.extend(self.root_dir.glob(p))
+        return sorted(list(set(results)))
