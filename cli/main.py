@@ -102,12 +102,13 @@ def stop_cmd(
     ok = DockerRunner().stop(name)
     Console().print(f"{'[green]✅ Stopped' if ok else '[red]❌ Failed to stop'} {name}[/]")
 
-@app.command(name="scaffold", help="🏗️  Generate a new Day-1 ready project with DevOps-God guardrails")
+@app.command(name="scaffold", help="🏗️  Generate a new Day-1 ready project or bootstrap DevOps into an existing repo")
 def scaffold_cmd(
-    name: str = typer.Argument(..., help="Project name"),
-    out: str = typer.Option(".", "--out", "-o", help="Output directory")
+    name: str = typer.Argument(..., help="Project name (or '.' for current directory)"),
+    out: str = typer.Option(".", "--out", "-o", help="Output directory"),
+    existing: bool = typer.Option(False, "--existing", "-e", help="Scaffold into an existing project without overwriting Dockerfile/code")
 ):
-    run_scaffold(name, out)
+    run_scaffold(name, out, allow_existing=existing)
 
 @app.command(name="apply", help="🚦 Run a guided implementation pipeline for a proposed infrastructure change")
 def apply_cmd(

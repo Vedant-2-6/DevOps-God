@@ -9,29 +9,41 @@ class ScaffoldResult(BaseModel):
     files_created: int
     success: bool
     error: str = ""
+    preserved_existing: bool = False
 
 class ScaffoldGenerator:
     def __init__(self, template_dir: str = None):
-        # In a real tool this might point to a bundled tarball or remote git repo
-        # We will dynamically generate the boilerplate to avoid needing external templates
         pass
 
-    def generate(self, project_name: str, output_dir: str = ".") -> ScaffoldResult:
+    def generate(self, project_name: str, output_dir: str = ".", allow_existing: bool = False) -> ScaffoldResult:
         try:
-            target = Path(output_dir) / project_name
-            if target.exists():
+            if project_name in (".", ""):
+                target = Path(output_dir)
+                project_name = target.resolve().name
+                allow_existing = True
+            else:
+                target = Path(output_dir) / project_name
+
+            if target.exists() and not allow_existing:
                 return ScaffoldResult(project_name=project_name, target_dir=str(target), files_created=0, success=False, error="Directory already exists")
 
-            target.mkdir(parents=True)
+            target.mkdir(parents=True, exist_ok=True)
             files_created = 0
+            preserved_existing = False
 
-            # 1. Source code layout
-            (target / "src").mkdir()
-            (target / "src" / "main.py").write_text('print("Hello from DevOps-God Scaffolding!")\n')
-            files_created += 1
+            # 1. Source code layout (preserve if existing)
+            src_dir = target / "src"
+            if not src_dir.exists() and not (target / "main.py").exists() and not (target / "app.py").exists():
+                src_dir.mkdir(exist_ok=True)
+                (src_dir / "main.py").write_text('print("Hello from DevOps-God Scaffolding!")\n')
+                files_created += 1
+            else:
+                preserved_existing = True
 
-            # 2. Dockerfile
-            dockerfile = """FROM python:3.12-slim AS builder
+            # 2. Dockerfile (preserve if existing - NEVER overwrite user Dockerfile!)
+            dockerfile_path = target / "Dockerfile"
+            if not dockerfile_path.exists():
+                dockerfile = """FROM python:3.12-slim AS builder
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -43,12 +55,17 @@ COPY src/ ./src/
 USER nobody
 CMD ["python", "src/main.py"]
 """
-            (target / "Dockerfile").write_text(dockerfile)
-            files_created += 1
+                dockerfile_path.write_text(dockerfile)
+                files_created += 1
+            else:
+                preserved_existing = True
 
             # 3. K8s Manifests (Helm/Kustomize equivalent)
-            (target / "k8s").mkdir()
-            deployment = """apiVersion: apps/v1
+            k8s_dir = target / "k8s"
+            k8s_dir.mkdir(exist_ok=True)
+            dep_path = k8s_dir / "deployment.yaml"
+            if not dep_path.exists():
+                deployment = f"""apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {project_name}
@@ -74,18 +91,24 @@ spec:
           requests:
             memory: "256Mi"
             cpu: "100m"
-""".format(project_name=project_name)
-            (target / "k8s" / "deployment.yaml").write_text(deployment)
-            files_created += 1
+"""
+                dep_path.write_text(deployment)
+                files_created += 1
 
             # 4. Terraform IaC
-            (target / "terraform").mkdir()
-            (target / "terraform" / "main.tf").write_text('provider "aws" {\n  region = "us-east-1"\n}\n')
-            files_created += 1
+            tf_dir = target / "terraform"
+            tf_dir.mkdir(exist_ok=True)
+            tf_path = tf_dir / "main.tf"
+            if not tf_path.exists():
+                tf_path.write_text('provider "aws" {\n  region = "us-east-1"\n}\n')
+                files_created += 1
 
             # 5. CI/CD GitHub Actions
-            (target / ".github" / "workflows").mkdir(parents=True)
-            workflow = """name: CI/CD
+            wf_dir = target / ".github" / "workflows"
+            wf_dir.mkdir(parents=True, exist_ok=True)
+            wf_path = wf_dir / "ci.yml"
+            if not wf_path.exists():
+                workflow = """name: CI/CD
 on: [push]
 jobs:
   build-and-scan:
@@ -95,22 +118,32 @@ jobs:
       - name: Run DevOps-God Audit
         run: godops audit
 """
-            (target / ".github" / "workflows" / "ci.yml").write_text(workflow)
-            files_created += 1
+                wf_path.write_text(workflow)
+                files_created += 1
 
             # 6. .gitignore
-            (target / ".gitignore").write_text("__pycache__/\n*.pyc\n.env\n")
-            files_created += 1
+            gi_path = target / ".gitignore"
+            if not gi_path.exists():
+                gi_path.write_text("__pycache__/\n*.pyc\n.env\n")
+                files_created += 1
 
-            # 7. requirements.txt
-            (target / "requirements.txt").write_text("pydantic==2.11.0\n")
-            files_created += 1
+            # 7. requirements.txt (preserve if existing or if package.json/go.mod exists)
+            req_path = target / "requirements.txt"
+            if not req_path.exists() and not (target / "package.json").exists() and not (target / "go.mod").exists():
+                req_path.write_text("pydantic==2.11.0\n")
+                files_created += 1
 
             # 8. Observability
             from core.observability.generator import ObservabilityGenerator
             obs = ObservabilityGenerator()
             files_created += obs.generate(project_name, target)
 
-            return ScaffoldResult(project_name=project_name, target_dir=str(target), files_created=files_created, success=True)
+            return ScaffoldResult(
+                project_name=project_name,
+                target_dir=str(target),
+                files_created=files_created,
+                success=True,
+                preserved_existing=preserved_existing
+            )
         except Exception as e:
             return ScaffoldResult(project_name=project_name, target_dir=str(output_dir), files_created=0, success=False, error=str(e))
