@@ -7,7 +7,7 @@ using Project Context Analysis, Syntax-Aware AST, and Gemini LLM semantic refact
 import os
 import re
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Set
 from pydantic import BaseModel
 
 
@@ -158,11 +158,9 @@ class DevOpsModernizer:
             items.extend(self._analyze_dockerfile(df, framework, user_name))
 
         # 1.1 Check .dockerignore across all Dockerfile context directories (Root + Sub-services like backend/, frontend/)
-        docker_dirs = {df.parent for df in dockerfiles}
-        if dockerfiles:
-            docker_dirs.add(self.root_dir)
+        docker_dirs = self._find_service_directories(dockerfiles)
 
-        for d in docker_dirs:
+        for d in sorted(list(docker_dirs), key=lambda p: str(p)):
             di_path = d / ".dockerignore"
             rel_di = str(di_path.relative_to(self.root_dir))
             
@@ -328,6 +326,40 @@ class DevOpsModernizer:
     # ---------------------------------------------------------------------------
     # Universal Framework & Stack Detector
     # ---------------------------------------------------------------------------
+
+    def _find_service_directories(self, dockerfiles: List[Path]) -> Set[Path]:
+        """
+        Discovers all root and sub-service directories (e.g. backend/, frontend/, api/)
+        where Docker builds or service packaging can occur.
+        """
+        dirs = {self.root_dir}
+        for df in dockerfiles:
+            dirs.add(df.parent)
+            # If Dockerfile is named Dockerfile.<service> (e.g. Dockerfile.backend or Dockerfile.frontend)
+            if "." in df.name and not df.name.startswith("."):
+                service_name = df.name.split(".", 1)[1].lower()
+                service_dir = self.root_dir / service_name
+                if service_dir.is_dir():
+                    dirs.add(service_dir)
+
+        # Scan for subdirectories containing package/runtime manifests
+        manifest_names = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "composer.json", "Cargo.toml"]
+        for mf in self._find_files(manifest_names):
+            dirs.add(mf.parent)
+
+        # Scan for common service folder names
+        for common_name in ["backend", "frontend", "api", "server", "client", "web", "app"]:
+            candidate = self.root_dir / common_name
+            if candidate.is_dir() and not any(ign in candidate.parts for ign in [".git", "node_modules"]):
+                dirs.add(candidate)
+
+        # Filter out ignored directories
+        valid_dirs = set()
+        for d in dirs:
+            if not any(ign in d.parts for ign in [".git", "node_modules", ".venv", "venv", ".pytest_cache", "dist", "build", "coverage", "tmp"]):
+                valid_dirs.add(d)
+
+        return valid_dirs
 
     def _get_recommended_dockerignore(self) -> str:
         return """# Production-Grade .dockerignore (Zero-Leak Context Filter)

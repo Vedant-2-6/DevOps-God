@@ -169,7 +169,6 @@ def test_modernize_multi_directory_dockerignore(tmp_path):
     report = modernizer.scan()
 
     di_items = [i for i in report.optimizations if i.rule_id == "DOCKER-005"]
-    # Expect .dockerignore flagged for root, backend, and frontend
     assert len(di_items) >= 3
 
     res = modernizer.apply_fixes()
@@ -181,3 +180,21 @@ def test_modernize_multi_directory_dockerignore(tmp_path):
     assert (frontend_dir / ".dockerignore").exists()
     assert "uploads/" in (backend_dir / ".dockerignore").read_text()
 
+def test_modernize_dockerfile_suffix_subservice_dockerignore(tmp_path):
+    backend_dir = tmp_path / "backend"
+    backend_dir.mkdir(parents=True, exist_ok=True)
+    (backend_dir / "package.json").write_text('{"name": "backend"}')
+
+    # Dockerfile at root targeting backend
+    (tmp_path / "Dockerfile.backend").write_text("FROM node:20-alpine\nCMD [\"node\", \"index.js\"]\n")
+
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
+    report = modernizer.scan()
+
+    res = modernizer.apply_fixes()
+    assert res["success"] is True
+
+    # Both root AND backend/ must have .dockerignore
+    assert (tmp_path / ".dockerignore").exists()
+    assert (backend_dir / ".dockerignore").exists()
+    assert "uploads/" in (backend_dir / ".dockerignore").read_text()
