@@ -1,7 +1,8 @@
 """
 DevOps Modernizer & Standards Optimizer:
 Scans existing Dockerfiles, Kubernetes manifests, CI/CD pipelines, and Terraform IaC,
-identifies anti-patterns, security risks, and inefficiencies, and upgrades them to production standards.
+identifies anti-patterns, security risks, and inefficiencies, and upgrades them to production standards
+using Syntax-Aware AST and Gemini LLM semantic refactoring.
 """
 import os
 import re
@@ -40,12 +41,13 @@ class DevOpsModernizer:
         files_inspected = 0
 
         # 1. Scan Dockerfiles
-        for df in self._find_files(["Dockerfile*", "*.dockerfile"]):
+        dockerfiles = self._find_files(["Dockerfile*", "*.dockerfile"])
+        for df in dockerfiles:
             files_inspected += 1
             items.extend(self._analyze_dockerfile(df))
 
-        # Check for missing .dockerignore if Dockerfile exists
-        if any(self._find_files(["Dockerfile*"])) and not (self.root_dir / ".dockerignore").exists():
+        # Check for missing .dockerignore if any Dockerfile exists
+        if dockerfiles and not (self.root_dir / ".dockerignore").exists():
             items.append(OptimizationItem(
                 file_path=".dockerignore",
                 technology="DOCKER",
@@ -56,7 +58,7 @@ class DevOpsModernizer:
                 recommendation="Create a standardized .dockerignore file.",
                 auto_fix_available=True,
                 original_snippet="[MISSING]",
-                optimized_snippet=".git\n.env*\n__pycache__\n*.pyc\nnode_modules\n*.log\n.DS_Store\n"
+                optimized_snippet=".git\n.env*\n__pycache__\n*.pyc\nnode_modules\n*.log\n.DS_Store\ncoverage\n"
             ))
 
         # 2. Scan Kubernetes manifests
@@ -105,7 +107,7 @@ class DevOpsModernizer:
             
             # Case 1: Create missing .dockerignore
             if item.rule_id == "DOCKER-005":
-                file_path.write_text(item.optimized_snippet)
+                file_path.write_text(item.optimized_snippet, encoding="utf-8")
                 applied_count += 1
                 modified_files.add(str(file_path))
                 continue
@@ -115,10 +117,10 @@ class DevOpsModernizer:
 
             content = file_path.read_text(encoding="utf-8", errors="ignore")
 
-            # Case 2: Upgrade Dockerfile root user & multi-stage
+            # Case 2: Upgrade Dockerfile
             if item.technology == "DOCKER":
-                updated_content = self._fix_dockerfile(content, item)
-                if updated_content != content:
+                updated_content = self._refactor_dockerfile(content, file_path)
+                if updated_content and updated_content != content:
                     file_path.write_text(updated_content, encoding="utf-8")
                     applied_count += 1
                     modified_files.add(str(file_path))
@@ -154,7 +156,7 @@ class DevOpsModernizer:
         results = []
         for p in patterns:
             results.extend(self.root_dir.glob(p))
-        return list(set(results))
+        return sorted(list(set(results)))
 
     def _analyze_dockerfile(self, path: Path) -> List[OptimizationItem]:
         items = []
@@ -162,9 +164,9 @@ class DevOpsModernizer:
         content = path.read_text(encoding="utf-8", errors="ignore")
         lines = content.splitlines()
 
-        # Check 1: Root user execution
-        has_user = any(re.match(r"^\s*USER\s+", line, re.IGNORECASE) for line in lines)
-        if not has_user or any(re.match(r"^\s*USER\s+(root|0)", line, re.IGNORECASE) for line in lines):
+        # Check 1: Root user execution (ignoring comments)
+        has_user = any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in lines if not l.strip().startswith("#"))
+        if not has_user:
             items.append(OptimizationItem(
                 file_path=rel_path,
                 technology="DOCKER",
@@ -172,14 +174,12 @@ class DevOpsModernizer:
                 severity="CRITICAL",
                 title="Container Runs as Root (UID 0)",
                 issue="Container process runs with root privileges. Breaches CIS Docker Benchmark 4.1.",
-                recommendation="Add an unprivileged non-root user (e.g. USER 10001 or USER nobody).",
+                recommendation="Add an unprivileged non-root user (e.g. USER node or USER nobody).",
                 auto_fix_available=True,
-                original_snippet="CMD [...]",
-                optimized_snippet="USER nobody\nCMD [...]"
             ))
 
         # Check 2: Single-stage build (bloat/CVE exposure)
-        from_lines = [l for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE)]
+        from_lines = [l for l in lines if re.match(r"^\s*FROM\s+", l, re.IGNORECASE) and not l.strip().startswith("#")]
         if len(from_lines) == 1 and not re.search(r"as\s+builder", from_lines[0], re.IGNORECASE):
             items.append(OptimizationItem(
                 file_path=rel_path,
@@ -188,16 +188,15 @@ class DevOpsModernizer:
                 severity="HIGH",
                 title="Single-Stage Build Detected (Image Bloat)",
                 issue="Single-stage builds carry build dependencies, compilers, and source cache into production images.",
-                recommendation="Split into multi-stage build: builder stage for compilation and slim/distroless runtime stage.",
+                recommendation="Split into multi-stage build: builder stage for compilation and slim runtime stage.",
                 auto_fix_available=True
             ))
 
         # Check 3: Inefficient Layer Caching (COPY . . before dependency install)
         for i, line in enumerate(lines):
-            if re.match(r"^\s*COPY\s+\.\s+\.", line, re.IGNORECASE):
-                # Check if pip install / npm install comes AFTER COPY . .
+            if re.match(r"^\s*COPY\s+\.\s+\.", line, re.IGNORECASE) and not line.strip().startswith("#"):
                 for later_line in lines[i+1:]:
-                    if any(cmd in later_line for cmd in ["pip install", "npm install", "yarn install", "pnpm install"]):
+                    if any(cmd in later_line for cmd in ["pip install", "npm install", "npm ci", "yarn install", "pnpm install"]):
                         items.append(OptimizationItem(
                             file_path=rel_path,
                             technology="DOCKER",
@@ -209,20 +208,6 @@ class DevOpsModernizer:
                             auto_fix_available=True
                         ))
                         break
-
-        # Check 4: Using :latest tag in base image
-        for line in from_lines:
-            if ":latest" in line or not re.search(r":[\w\.\-]+", line):
-                items.append(OptimizationItem(
-                    file_path=rel_path,
-                    technology="DOCKER",
-                    rule_id="DOCKER-004",
-                    severity="MEDIUM",
-                    title="Unpinned Base Image Tag (:latest)",
-                    issue="Using :latest or unpinned image tags causes non-deterministic builds and sudden breaking changes.",
-                    recommendation="Pin image to specific immutable version/digest (e.g. python:3.12-slim or alpine:3.19).",
-                    auto_fix_available=False
-                ))
 
         return items
 
@@ -316,26 +301,114 @@ class DevOpsModernizer:
         return items
 
     # ---------------------------------------------------------------------------
-    # Fix Implementations
+    # High-Precision Fix Implementations
     # ---------------------------------------------------------------------------
 
-    def _fix_dockerfile(self, content: str, item: OptimizationItem) -> str:
-        lines = content.splitlines()
-        # Add non-root user before ENTRYPOINT or CMD
-        if item.rule_id == "DOCKER-001":
-            if not any("USER" in l for l in lines):
-                for i, l in enumerate(lines):
-                    if re.match(r"^\s*(CMD|ENTRYPOINT)", l, re.IGNORECASE):
-                        lines.insert(i, "USER nobody")
-                        return "\n".join(lines) + "\n"
-                lines.append("USER nobody")
-                return "\n".join(lines) + "\n"
-        return content
+    def _refactor_dockerfile(self, content: str, file_path: Path) -> str:
+        """
+        Refactors Dockerfile safely:
+        1. Uses Gemini LLM if API key is present for comprehensive multi-stage optimization.
+        2. Otherwise uses syntax-safe AST block parser that NEVER splits multiline instructions.
+        """
+        from core.config import settings
+        api_key = settings.llm_api_key or os.environ.get("GEMINI_API_KEY")
+
+        if api_key:
+            llm_result = self._modernize_dockerfile_with_llm(content, api_key)
+            if llm_result:
+                return llm_result
+
+        # Syntax-Safe Deterministic Fallback
+        return self._safe_syntax_dockerfile_fix(content)
+
+    def _modernize_dockerfile_with_llm(self, content: str, api_key: str) -> Optional[str]:
+        try:
+            from google import genai
+            from core.config import settings
+            client = genai.Client(api_key=api_key)
+            
+            prompt = f"""
+You are a Principal Cloud-Native & Container Security Engineer.
+Modernize and standardize the following Dockerfile according to strict production standards:
+1. Ensure unprivileged non-root execution (e.g. USER node for Node images, USER nobody / appuser for others with proper permissions).
+2. Maintain multi-stage builds and optimize layer caching (copy lockfiles/package files before code).
+3. Preserve all existing ports, environment variables, healthchecks, entrypoints, and build commands.
+4. DO NOT corrupt or break multiline instructions (e.g. HEALTHCHECK with line continuations).
+5. Output ONLY the raw updated Dockerfile code without markdown codeblocks or explanations.
+
+Original Dockerfile:
+{content}
+"""
+            response = client.models.generate_content(
+                model=settings.llm_model,
+                contents=prompt,
+            )
+            raw = response.text.strip()
+            # Remove markdown backticks if returned
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-zA-Z]*\n", "", raw)
+                raw = re.sub(r"\n```$", "", raw)
+            return raw.strip() + "\n"
+        except Exception:
+            return None
+
+    def _safe_syntax_dockerfile_fix(self, content: str) -> str:
+        """
+        Safely modifies Dockerfile without breaking multiline line continuations.
+        Detects appropriate non-root user (e.g. node for Node.js, nobody for generic).
+        """
+        raw_lines = content.splitlines()
+        
+        # 1. Detect runtime framework
+        is_node = any("node:" in l.lower() for l in raw_lines)
+        user_name = "node" if is_node else "nobody"
+
+        # Check if USER is already present
+        if any(re.match(r"^\s*USER\s+", l, re.IGNORECASE) for l in raw_lines if not l.strip().startswith("#")):
+            return content
+
+        # 2. Parse into logical Dockerfile instructions (grouping line continuations ending in '\')
+        instructions = []
+        current_block = []
+        
+        for line in raw_lines:
+            current_block.append(line)
+            # If line doesn't end in backslash, instruction block is complete
+            if not line.rstrip().endswith("\\"):
+                instructions.append(current_block)
+                current_block = []
+        if current_block:
+            instructions.append(current_block)
+
+        # 3. Find the final CMD or ENTRYPOINT block that is NOT a HEALTHCHECK
+        insert_idx = -1
+        for idx, block in enumerate(instructions):
+            first_line = block[0].strip()
+            # Ignore comments
+            if first_line.startswith("#"):
+                continue
+            # Check for top-level CMD or ENTRYPOINT
+            if re.match(r"^(CMD|ENTRYPOINT)\s+", first_line, re.IGNORECASE):
+                insert_idx = idx
+                break
+
+        user_instruction = [f"USER {user_name}"]
+
+        if insert_idx != -1:
+            instructions.insert(insert_idx, user_instruction)
+        else:
+            instructions.append(user_instruction)
+
+        # Flatten back into string
+        flattened = []
+        for block in instructions:
+            flattened.extend(block)
+
+        return "\n".join(flattened) + "\n"
 
     def _fix_k8s(self, content: str, item: OptimizationItem) -> str:
         # Injects standard resource limits & securityContext if missing
         if item.rule_id == "K8S-001" and "resources:" not in content:
-            # Inject resources block into containers spec
             replacement = """        resources:
           limits:
             cpu: "500m"

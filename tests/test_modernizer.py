@@ -50,3 +50,41 @@ spec:
     updated_k8s = (tmp_path / "k8s-deploy.yaml").read_text()
     assert "resources:" in updated_k8s
     assert "limits:" in updated_k8s
+
+def test_modernize_multiline_healthcheck_dockerfile(tmp_path):
+    # The exact multi-stage Dockerfile with multiline HEALTHCHECK provided by user
+    tagalong_dockerfile = """FROM node:20-alpine AS frontend-builder
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+FROM node:20-alpine
+WORKDIR /app
+COPY backend/package*.json ./
+RUN npm ci --omit=dev
+COPY backend/src ./src
+COPY --from=frontend-builder /app/frontend/dist ./frontend-dist
+
+ENV NODE_ENV=production
+ENV PORT=5000
+EXPOSE 5000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \\
+  CMD node -e "const http=require('http');http.get('http://localhost:5000/api/users',(r)=>{process.exit(r.statusCode<500?0:1)}).on('error',()=>process.exit(1))"
+
+CMD ["node", "src/app.js"]
+"""
+    (tmp_path / "Dockerfile").write_text(tagalong_dockerfile)
+
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path))
+    result = modernizer.apply_fixes()
+
+    assert result["success"] is True
+    updated = (tmp_path / "Dockerfile").read_text()
+    
+    # Verify HEALTHCHECK block was NOT split or corrupted
+    assert "HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \\\n  CMD node" in updated
+    # Verify USER node was safely inserted before top-level CMD
+    assert "USER node\nCMD [\"node\", \"src/app.js\"]" in updated
