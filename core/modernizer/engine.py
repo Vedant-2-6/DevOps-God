@@ -604,26 +604,52 @@ Original Dockerfile:
     def _safe_syntax_dockerfile_fix(self, content: str) -> str:
         """
         Deterministic multi-pass AST refactoring:
-        1. Fixes apt-get cleanups.
-        2. Injects stack production ENVs.
-        3. Injects canonical non-root user before top-level CMD without breaking multiline blocks.
+        1. Upgrades bloated generic OS base images (e.g. ubuntu + apt-get nodejs) to minimal official runtimes (node:20-alpine).
+        2. Fixes layer cache invalidation (copies lockfiles before source code).
+        3. Removes insecure root permissions (chmod 777) and USER root directives.
+        4. Injects stack production ENVs.
+        5. Enforces canonical non-root user (USER node / USER nobody / USER nginx).
+        6. Converts shell-form CMD to JSON exec array (e.g. CMD ["node", "src/app.js"]).
         """
         raw_lines = content.splitlines()
         framework, user_name = self._detect_docker_framework(content)
 
-        # 1. Clean apt-get commands
-        cleaned_lines = []
-        for line in raw_lines:
-            if "apt-get install" in line and "--no-install-recommends" not in line and not line.strip().startswith("#"):
-                line = line.replace("apt-get install -y", "apt-get install -y --no-install-recommends")
-                line = line.replace("apt-get install", "apt-get install -y --no-install-recommends")
-            cleaned_lines.append(line)
+        # Detect if it's a Node app trapped inside an Ubuntu/Debian base
+        is_node_app = "Node" in framework or any(k in content.lower() for k in ["nodejs", "npm", "package.json"])
+        is_generic_os = any(re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora)", l, re.IGNORECASE) for l in raw_lines)
 
-        # 2. Parse into logical Dockerfile instructions (grouping multiline continuation blocks '\')
+        cleaned_lines = []
+        skip_apt_node_lines = False
+
+        if is_node_app and is_generic_os:
+            # Upgrade base image to official Node Alpine
+            for line in raw_lines:
+                if re.match(r"^\s*FROM\s+(ubuntu|debian|centos|fedora)", line, re.IGNORECASE):
+                    cleaned_lines.append("FROM node:20-alpine")
+                    skip_apt_node_lines = True
+                elif skip_apt_node_lines and ("apt-get update" in line or "apt-get install" in line or "yum install" in line):
+                    continue  # Strip out OS package manager lines that were just installing node/compilers
+                else:
+                    cleaned_lines.append(line)
+        else:
+            for line in raw_lines:
+                # Clean apt-get commands (prevent duplicate flags)
+                if "apt-get install" in line and not line.strip().startswith("#"):
+                    line = re.sub(r"apt-get\s+install\s+(-y\s+)?", "apt-get install -y --no-install-recommends ", line)
+                cleaned_lines.append(line)
+
+        # Parse into logical Dockerfile instructions (grouping multiline blocks '\')
         instructions = []
         current_block = []
         
         for line in cleaned_lines:
+            # Strip dangerous chmod 777
+            if "chmod -r 777" in line.lower() or "chmod 777" in line.lower():
+                continue
+            # Strip USER root
+            if re.match(r"^\s*USER\s+root\b", line, re.IGNORECASE):
+                continue
+
             current_block.append(line)
             if not line.rstrip().endswith("\\"):
                 instructions.append(current_block)
@@ -631,12 +657,48 @@ Original Dockerfile:
         if current_block:
             instructions.append(current_block)
 
-        # 3. Check for existing USER instruction
-        has_user = any(re.match(r"^\s*USER\s+", block[0].strip(), re.IGNORECASE) for block in instructions if not block[0].strip().startswith("#"))
+        # Layer Cache Optimization: Fix COPY . . before npm install
+        reordered_instructions = []
+        has_reordered_npm = False
 
-        # 4. Find the final CMD or ENTRYPOINT block
+        for block in instructions:
+            first_line = block[0].strip()
+            # If we see COPY . . in a Node app and we haven't seen npm install yet
+            if re.match(r"^COPY\s+\.\s+\.", first_line, re.IGNORECASE) and is_node_app and not has_reordered_npm:
+                # Check if later instructions contain npm install / npm ci
+                later_text = "\n".join(" ".join(b) for b in instructions)
+                if "npm install" in later_text or "npm ci" in later_text:
+                    reordered_instructions.append(["# Layer cache optimization: copy lockfiles before full source"])
+                    reordered_instructions.append(["COPY package*.json ./"])
+                    reordered_instructions.append(["RUN npm ci --only=production"])
+                    reordered_instructions.append(["COPY . ."])
+                    has_reordered_npm = True
+                    continue
+            elif has_reordered_npm and ("npm install" in first_line or "npm ci" in first_line):
+                continue  # Already inserted above
+            reordered_instructions.append(block)
+
+        # Convert Shell CMD to Exec Array
+        final_instructions = []
+        for block in reordered_instructions:
+            first_line = block[0].strip()
+            if re.match(r"^CMD\s+node\s+", first_line, re.IGNORECASE) and not first_line.startswith('CMD ["'):
+                parts = first_line.split()[1:]
+                json_cmd = f'CMD ["node", "{parts[-1]}"]'
+                final_instructions.append([json_cmd])
+            elif re.match(r"^CMD\s+python\s+", first_line, re.IGNORECASE) and not first_line.startswith('CMD ["'):
+                parts = first_line.split()[1:]
+                json_cmd = f'CMD ["python", "{parts[-1]}"]'
+                final_instructions.append([json_cmd])
+            else:
+                final_instructions.append(block)
+
+        # Check for existing non-root USER instruction
+        has_non_root_user = any(re.match(r"^\s*USER\s+(?!root\b|0\b)\w+", block[0].strip(), re.IGNORECASE) for block in final_instructions if not block[0].strip().startswith("#"))
+
+        # Find the final CMD or ENTRYPOINT block
         insert_idx = -1
-        for idx, block in enumerate(instructions):
+        for idx, block in enumerate(final_instructions):
             first_line = block[0].strip()
             if first_line.startswith("#"):
                 continue
@@ -644,28 +706,29 @@ Original Dockerfile:
                 insert_idx = idx
                 break
 
-        # 5. Build stack-specific injections
+        # Build stack-specific injections
         extra_instructions = []
-        if "Python" in framework and not any("PYTHONUNBUFFERED" in l for l in raw_lines):
+        flat_text = "\n".join(" ".join(b) for b in final_instructions)
+        if "Python" in framework and "PYTHONUNBUFFERED" not in flat_text:
             extra_instructions.append(["ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1"])
-        elif "Node" in framework and not any("NODE_ENV" in l for l in raw_lines):
+        elif is_node_app and "NODE_ENV" not in flat_text:
             extra_instructions.append(["ENV NODE_ENV=production"])
 
-        if not has_user:
+        if not has_non_root_user:
             extra_instructions.append([f"USER {user_name}"])
 
         # Insert before final CMD
         if extra_instructions:
             if insert_idx != -1:
                 for extra in reversed(extra_instructions):
-                    instructions.insert(insert_idx, extra)
+                    final_instructions.insert(insert_idx, extra)
             else:
                 for extra in extra_instructions:
-                    instructions.append(extra)
+                    final_instructions.append(extra)
 
         # Flatten back into string
         flattened = []
-        for block in instructions:
+        for block in final_instructions:
             flattened.extend(block)
 
         return "\n".join(flattened) + "\n"

@@ -19,7 +19,7 @@ class AIAgentBridge:
     def detect_agents(self) -> List[str]:
         """Detects which AI agent CLIs are installed and accessible on the host machine."""
         agents = []
-        if shutil.which("agy"):
+        if shutil.which("agy") or os.path.exists(os.path.expanduser(r"~\AppData\Local\agy\bin\agy.exe")):
             agents.append("agy")
         if shutil.which("claude") or os.path.exists(os.path.expanduser(r"~\.npm-global\claude.ps1")):
             agents.append("claude")
@@ -39,10 +39,7 @@ class AIAgentBridge:
         Modernizes multiple Dockerfiles across the project in ONE single AI agent session.
         Returns a dictionary mapping relative_file_path -> modernized_content.
         """
-        if not files_map:
-            return {}
-
-        if agent == "none" or not self.available_agents:
+        if not files_map or agent == "none" or not self.available_agents:
             return {}
 
         # If only 1 file, standard refactor
@@ -79,12 +76,12 @@ class AIAgentBridge:
             else:
                 return None
 
-        if target_agent == "ollama":
-            return self._run_ollama(prompt)
+        if target_agent == "agy":
+            return self._run_agy(prompt)
         elif target_agent == "claude":
             return self._run_claude(prompt)
-        elif target_agent == "agy":
-            return self._run_agy(prompt)
+        elif target_agent == "ollama":
+            return self._run_ollama(prompt)
         elif target_agent == "llm":
             return self._run_llm(prompt)
 
@@ -104,12 +101,12 @@ Repository Context:
 
 Requirements:
 1. Multi-Stage Architecture: If single-stage or compilable (React, Next.js, Go, Rust, Java), generate clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal official images (Alpine, Debian Slim, or Distroless).
+2. Base Image Optimization: Use minimal official images (Alpine, Debian Slim, or Distroless). Avoid bloated Ubuntu/Debian base images.
 3. Layer Cache Optimization: Copy package/lockfiles before running install commands.
 4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot).
 5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
 6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT.
+7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
 
 --- INPUT DOCKERFILES ---
 {files_section}
@@ -133,13 +130,13 @@ Repository Context:
 - Target Dockerfile: {file_name}
 
 Requirements:
-1. Multi-Stage Architecture: If single-stage or compilable (React, Next.js, Go, Rust, Java), generate a clean builder stage and minimal runtime stage.
-2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless).
+1. Multi-Stage Architecture: If single-stage or compilable (React, Next.js, Go, Rust, Java), generate clean builder stage and minimal runtime stage.
+2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu base images.
 3. Layer Cache Optimization: Copy lockfiles/manifests before running install/build commands.
 4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody, Java -> USER 10001, Go -> USER nonroot).
 5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1).
 6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
-7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT.
+7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "src/app.js"]).
 8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
 
 Original Dockerfile:
@@ -154,26 +151,23 @@ Original Dockerfile:
         
         for matched_name, code in matches:
             matched_clean = matched_name.strip()
-            # Clean markdown formatting inside the block if any
             clean_code = self._clean_code_output(code)
             
-            # Find the best match in expected_files
             for exp in expected_files:
                 if exp in matched_clean or matched_clean in exp or Path(exp).name == Path(matched_clean).name:
                     results[exp] = clean_code
                     break
         return results
 
-    def _run_ollama(self, prompt: str) -> Optional[str]:
+    def _run_agy(self, prompt: str) -> Optional[str]:
+        """Runs Antigravity CLI in non-interactive print mode."""
         try:
-            list_res = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=3)
-            model = "qwen2.5-coder" if "qwen2.5-coder" in list_res.stdout else ("llama3" if "llama3" in list_res.stdout else "mistral")
-            
+            agy_bin = shutil.which("agy") or os.path.expanduser(r"~\AppData\Local\agy\bin\agy.exe")
             res = subprocess.run(
-                ["ollama", "run", model, prompt],
+                [agy_bin, "-p", prompt],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=45,
                 encoding="utf-8",
                 errors="ignore"
             )
@@ -184,6 +178,7 @@ Original Dockerfile:
         return None
 
     def _run_claude(self, prompt: str) -> Optional[str]:
+        """Runs Claude CLI in non-interactive print mode."""
         try:
             claude_bin = "claude" if shutil.which("claude") else os.path.expanduser(r"~\.npm-global\claude.ps1")
             cmd = [claude_bin, "-p", prompt] if shutil.which("claude") else ["powershell", "-ExecutionPolicy", "Bypass", "-File", claude_bin, "-p", prompt]
@@ -192,7 +187,7 @@ Original Dockerfile:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=45,
                 encoding="utf-8",
                 errors="ignore"
             )
@@ -202,14 +197,16 @@ Original Dockerfile:
             pass
         return None
 
-    def _run_agy(self, prompt: str) -> Optional[str]:
+    def _run_ollama(self, prompt: str) -> Optional[str]:
         try:
-            agy_bin = shutil.which("agy") or os.path.expanduser(r"~\AppData\Local\agy\bin\agy.exe")
+            list_res = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=3)
+            model = "qwen2.5-coder" if "qwen2.5-coder" in list_res.stdout else ("llama3" if "llama3" in list_res.stdout else "mistral")
+            
             res = subprocess.run(
-                [agy_bin, "prompt", prompt],
+                ["ollama", "run", model, prompt],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=30,
                 encoding="utf-8",
                 errors="ignore"
             )
@@ -225,7 +222,7 @@ Original Dockerfile:
                 ["llm", prompt],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=30,
                 encoding="utf-8",
                 errors="ignore"
             )

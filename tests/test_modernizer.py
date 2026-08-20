@@ -111,3 +111,47 @@ def test_modernize_multi_stack_frameworks(tmp_path):
     # Check PHP -> USER www-data
     php_updated = (tmp_path / "Dockerfile.php").read_text()
     assert "USER www-data" in php_updated
+
+def test_modernize_nightmare_dockerfile(tmp_path):
+    nightmare = """FROM ubuntu:latest
+
+RUN apt-get update
+RUN apt-get install -y curl git python3 make gcc g++ wget
+RUN apt-get install -y nodejs npm
+
+WORKDIR /app
+
+COPY . .
+
+RUN npm install
+RUN chmod -R 777 /app
+
+EXPOSE 5000
+
+USER root
+
+CMD node src/app.js
+"""
+    (tmp_path / "Dockerfile").write_text(nightmare)
+
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
+    result = modernizer.apply_fixes()
+    assert result["success"] is True
+
+    updated = (tmp_path / "Dockerfile").read_text()
+    
+    # 1. Verify converted to node:20-alpine
+    assert "FROM node:20-alpine" in updated
+    # 2. Verify bloated apt-get lines stripped
+    assert "apt-get install" not in updated
+    # 3. Verify layer cache reordering
+    assert "COPY package*.json ./" in updated
+    assert "RUN npm ci --only=production" in updated
+    # 4. Verify dangerous permissions & root stripped
+    assert "chmod -R 777" not in updated
+    assert "USER root" not in updated
+    assert "USER node" in updated
+    # 5. Verify JSON exec CMD
+    assert 'CMD ["node", "src/app.js"]' in updated
+    # 6. Verify production ENV
+    assert "ENV NODE_ENV=production" in updated
