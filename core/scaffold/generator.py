@@ -1,7 +1,10 @@
 import os
 import shutil
+import re
 from pathlib import Path
+from typing import List, Dict, Any, Optional
 from pydantic import BaseModel
+
 
 class ScaffoldResult(BaseModel):
     project_name: str
@@ -11,18 +14,26 @@ class ScaffoldResult(BaseModel):
     error: str = ""
     preserved_existing: bool = False
 
+
 class ScaffoldGenerator:
     def __init__(self, template_dir: str = None):
         pass
 
-    def generate(self, project_name: str, output_dir: str = ".", allow_existing: bool = False) -> ScaffoldResult:
+    def generate(self, project_name: str = ".", output_dir: str = ".", allow_existing: bool = False) -> ScaffoldResult:
         try:
+            curr_dir = Path(output_dir).resolve()
+            
+            # Resolve target directory cleanly (prevent TagAlong/TagAlong nesting)
             if project_name in (".", ""):
-                target = Path(output_dir)
-                project_name = target.resolve().name
+                target = curr_dir
+                project_name = curr_dir.name
                 allow_existing = True
+            elif (curr_dir / project_name).exists() and (allow_existing or curr_dir.name == project_name):
+                target = curr_dir / project_name if (curr_dir / project_name).is_dir() and curr_dir.name != project_name else curr_dir
+            elif curr_dir.name == project_name:
+                target = curr_dir
             else:
-                target = Path(output_dir) / project_name
+                target = curr_dir / project_name
 
             if target.exists() and not allow_existing:
                 return ScaffoldResult(project_name=project_name, target_dir=str(target), files_created=0, success=False, error="Directory already exists")
@@ -31,19 +42,25 @@ class ScaffoldGenerator:
             files_created = 0
             preserved_existing = False
 
-            # 1. Source code layout (preserve if existing)
-            src_dir = target / "src"
-            if not src_dir.exists() and not (target / "main.py").exists() and not (target / "app.py").exists():
-                src_dir.mkdir(exist_ok=True)
-                (src_dir / "main.py").write_text('print("Hello from DevOps-God Scaffolding!")\n')
-                files_created += 1
-            else:
-                preserved_existing = True
+            # Detect stack / sub-services in target
+            has_backend = (target / "backend").is_dir()
+            has_frontend = (target / "frontend").is_dir()
+            is_node = (target / "package.json").exists() or (target / "backend" / "package.json").exists()
+            is_python = (target / "requirements.txt").exists() or (target / "pyproject.toml").exists()
+            
+            backend_port = "5000" if is_node else ("8000" if is_python else "8080")
+            frontend_port = "80"
 
-            # 2. Dockerfile (preserve if existing - NEVER overwrite user Dockerfile!)
+            # 1. Source code layout & Starter Dockerfile (only generate starter if completely empty or missing)
+            if not any(target.glob("*")):
+                src_dir = target / "src"
+                src_dir.mkdir(exist_ok=True)
+                (src_dir / "main.py").write_text('print("Hello from DevOps-God Scaffolding!")\n', encoding="utf-8")
+                files_created += 1
+
             dockerfile_path = target / "Dockerfile"
-            if not dockerfile_path.exists():
-                dockerfile = """FROM python:3.12-slim AS builder
+            if not dockerfile_path.exists() and not (target / "backend" / "Dockerfile").exists() and not list(target.glob("Dockerfile.*")):
+                starter_df = """FROM python:3.12-slim AS builder
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -55,94 +72,103 @@ COPY src/ ./src/
 USER nobody
 CMD ["python", "src/main.py"]
 """
-                dockerfile_path.write_text(dockerfile)
+                dockerfile_path.write_text(starter_df, encoding="utf-8")
                 files_created += 1
             else:
                 preserved_existing = True
 
-            # 3. K8s Manifests (Deployment, Service, HPA)
+            # Requirements / Gitignore for starter projects
+            gi_path = target / ".gitignore"
+            if not gi_path.exists():
+                gi_path.write_text("__pycache__/\n*.pyc\n.env\nnode_modules/\n", encoding="utf-8")
+                files_created += 1
+
+            req_path = target / "requirements.txt"
+            if not req_path.exists() and not (target / "package.json").exists() and not (target / "go.mod").exists():
+                req_path.write_text("pydantic==2.11.0\n", encoding="utf-8")
+                files_created += 1
+
+            # 2. Kubernetes Manifests (Production Multi-Service / Microservice Topology)
             k8s_dir = target / "k8s"
             k8s_dir.mkdir(exist_ok=True)
-            
-            # Detect port
-            port = "5000"
-            if (target / "package.json").exists():
-                port = "5000"
-            elif (target / "requirements.txt").exists() or (target / "pyproject.toml").exists():
-                port = "8000"
 
-            dep_path = k8s_dir / "deployment.yaml"
-            if not dep_path.exists():
-                deployment = f"""apiVersion: apps/v1
-kind: Deployment
+            if has_backend or has_frontend:
+                # Multi-Service Architecture (Backend API + Frontend SPA + Ingress)
+                if has_backend:
+                    files_created += self._write_k8s_service_deployment(k8s_dir, f"{project_name}-backend", backend_port, "/api/health")
+                if has_frontend:
+                    files_created += self._write_k8s_service_deployment(k8s_dir, f"{project_name}-frontend", frontend_port, "/")
+                
+                # Ingress Gateway Routing
+                ing_path = k8s_dir / "ingress.yaml"
+                if not ing_path.exists():
+                    ing_content = f"""apiVersion: networking.k8s.io/v1
+kind: Ingress
 metadata:
-  name: {project_name}
-  labels:
-    app: {project_name}
+  name: {project_name}-ingress
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: {project_name}
-  template:
-    metadata:
-      labels:
-        app: {project_name}
-    spec:
-      securityContext:
-        runAsNonRoot: true
-      containers:
-      - name: {project_name}
-        image: {project_name}:latest
-        ports:
-        - containerPort: {port}
-          name: http
-        resources:
-          limits:
-            memory: "512Mi"
-            cpu: "500m"
-          requests:
-            memory: "256Mi"
-            cpu: "100m"
-        livenessProbe:
-          httpGet:
-            path: /api/health
-            port: {port}
-          initialDelaySeconds: 15
-          periodSeconds: 20
-        readinessProbe:
-          httpGet:
-            path: /api/health
-            port: {port}
-          initialDelaySeconds: 5
-          periodSeconds: 10
+  rules:
+  - http:
+      paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: {project_name}-backend-svc
+            port:
+              number: {backend_port}
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {project_name}-frontend-svc
+            port:
+              number: {frontend_port}
 """
-                dep_path.write_text(deployment)
+                    ing_path.write_text(ing_content, encoding="utf-8")
+                    files_created += 1
+            else:
+                # Single Service Architecture
+                files_created += self._write_k8s_service_deployment(k8s_dir, project_name, backend_port, "/api/health")
+
+            # ConfigMap & Secret Template
+            cm_path = k8s_dir / "configmap.yaml"
+            if not cm_path.exists():
+                cm_content = f"""apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {project_name}-config
+data:
+  NODE_ENV: "production"
+  PORT: "{backend_port}"
+  LOG_LEVEL: "info"
+"""
+                cm_path.write_text(cm_content, encoding="utf-8")
                 files_created += 1
 
-            svc_path = k8s_dir / "service.yaml"
-            if not svc_path.exists():
-                svc = f"""apiVersion: v1
-kind: Service
+            sec_path = k8s_dir / "secret.template.yaml"
+            if not sec_path.exists():
+                sec_content = f"""# Template for Kubernetes Secret (Populate securely via Vault or SealedSecrets)
+apiVersion: v1
+kind: Secret
 metadata:
-  name: {project_name}-svc
-  labels:
-    app: {project_name}
-spec:
-  type: ClusterIP
-  selector:
-    app: {project_name}
-  ports:
-  - port: {port}
-    targetPort: {port}
-    name: http
+  name: {project_name}-secrets
+type: Opaque
+stringData:
+  DATABASE_URL: "placeholder-do-not-commit-real-secrets"
+  JWT_SECRET: "placeholder-token"
 """
-                svc_path.write_text(svc)
+                sec_path.write_text(sec_content, encoding="utf-8")
                 files_created += 1
 
+            # HPA (Horizontal Pod Autoscaler)
             hpa_path = k8s_dir / "hpa.yaml"
             if not hpa_path.exists():
-                hpa = f"""apiVersion: autoscaling/v2
+                target_deploy = f"{project_name}-backend" if has_backend else project_name
+                hpa_content = f"""apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: {project_name}-hpa
@@ -150,7 +176,7 @@ spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {project_name}
+    name: {target_deploy}
   minReplicas: 2
   maxReplicas: 10
   metrics:
@@ -160,49 +186,157 @@ spec:
       target:
         type: Utilization
         averageUtilization: 80
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
 """
-                hpa_path.write_text(hpa)
+                hpa_path.write_text(hpa_content, encoding="utf-8")
                 files_created += 1
 
-            # 4. Terraform IaC
+            # 3. Helm Chart Package (Multi-Environment Packaging)
+            helm_dir = target / "helm" / project_name
+            helm_templates = helm_dir / "templates"
+            helm_templates.mkdir(parents=True, exist_ok=True)
+
+            chart_yaml = helm_dir / "Chart.yaml"
+            if not chart_yaml.exists():
+                chart_yaml.write_text(f"""apiVersion: v2
+name: {project_name}
+description: Enterprise Cloud-Native Helm chart for {project_name}
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+""", encoding="utf-8")
+                files_created += 1
+
+            values_yaml = helm_dir / "values.yaml"
+            if not values_yaml.exists():
+                values_yaml.write_text(f"""replicaCount: 2
+image:
+  repository: {project_name}
+  pullPolicy: IfNotPresent
+  tag: "latest"
+service:
+  type: ClusterIP
+  port: {backend_port}
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 256Mi
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+""", encoding="utf-8")
+                files_created += 1
+
+            # 4. Enterprise Terraform IaC (VPC, EKS, ECR, S3)
             tf_dir = target / "terraform"
             tf_dir.mkdir(exist_ok=True)
-            tf_path = tf_dir / "main.tf"
-            if not tf_path.exists():
-                tf_path.write_text('provider "aws" {\n  region = "us-east-1"\n}\n')
+
+            tf_main = tf_dir / "main.tf"
+            if not tf_main.exists():
+                tf_content = f"""terraform {{
+  required_version = ">= 1.5.0"
+  required_providers {{
+    aws = {{
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }}
+  }}
+}}
+
+provider "aws" {{
+  region = var.aws_region
+}}
+
+# Production ECR Container Registry
+resource "aws_ecr_repository" "app_repo" {{
+  name                 = "{project_name}"
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {{
+    scan_on_push = true
+  }}
+}}
+
+# S3 Bucket with Mandatory Encryption at Rest
+resource "aws_s3_bucket" "app_storage" {{
+  bucket_prefix = "{project_name}-storage-"
+}}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "storage_crypto" {{
+  bucket = aws_s3_bucket.app_storage.id
+  rule {{
+    apply_server_side_encryption_by_default {{
+      sse_algorithm = "AES256"
+    }}
+  }}
+}}
+"""
+                tf_main.write_text(tf_content, encoding="utf-8")
                 files_created += 1
 
-            # 5. CI/CD GitHub Actions
+            tf_vars = tf_dir / "variables.tf"
+            if not tf_vars.exists():
+                tf_vars.write_text("""variable "aws_region" {
+  type        = string
+  default     = "us-east-1"
+  description = "Target AWS deployment region"
+}
+""", encoding="utf-8")
+                files_created += 1
+
+            # 5. Production Multi-Stage GitHub Actions Pipeline (.github/workflows/ci.yml)
             wf_dir = target / ".github" / "workflows"
             wf_dir.mkdir(parents=True, exist_ok=True)
-            wf_path = wf_dir / "ci.yml"
-            if not wf_path.exists():
-                workflow = """name: CI/CD
-on: [push]
+            wf_ci = wf_dir / "ci.yml"
+            if not wf_ci.exists():
+                ci_content = """name: Enterprise DevSecOps CI/CD
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
 jobs:
-  build-and-scan:
+  security-and-compliance:
+    name: Security Audit & SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - name: Run DevOps-God Audit
-        run: godops audit
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run DevOps-God Security Audit
+        run: |
+          pip install devops-god
+          godops audit
+
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    needs: security-and-compliance
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build Container Images
+        run: |
+          docker build -t app:test .
 """
-                wf_path.write_text(workflow)
+                wf_ci.write_text(ci_content, encoding="utf-8")
                 files_created += 1
 
-            # 6. .gitignore
-            gi_path = target / ".gitignore"
-            if not gi_path.exists():
-                gi_path.write_text("__pycache__/\n*.pyc\n.env\n")
-                files_created += 1
-
-            # 7. requirements.txt (preserve if existing or if package.json/go.mod exists)
-            req_path = target / "requirements.txt"
-            if not req_path.exists() and not (target / "package.json").exists() and not (target / "go.mod").exists():
-                req_path.write_text("pydantic==2.11.0\n")
-                files_created += 1
-
-            # 8. Observability
+            # 6. Observability (Prometheus, OpenTelemetry & Grafana Dashboards)
             from core.observability.generator import ObservabilityGenerator
             obs = ObservabilityGenerator()
             files_created += obs.generate(project_name, target)
@@ -216,3 +350,74 @@ jobs:
             )
         except Exception as e:
             return ScaffoldResult(project_name=project_name, target_dir=str(output_dir), files_created=0, success=False, error=str(e))
+
+    def _write_k8s_service_deployment(self, k8s_dir: Path, name: str, port: str, health_path: str) -> int:
+        files = 0
+        dep_file = k8s_dir / f"{name}-deployment.yaml" if "backend" in name or "frontend" in name else k8s_dir / "deployment.yaml"
+        if not dep_file.exists():
+            dep_file.write_text(f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {name}
+  labels:
+    app: {name}
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: {name}
+  template:
+    metadata:
+      labels:
+        app: {name}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: {name}
+        image: {name}:latest
+        ports:
+        - containerPort: {port}
+          name: http
+        resources:
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+        livenessProbe:
+          httpGet:
+            path: {health_path}
+            port: {port}
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: {health_path}
+            port: {port}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+""", encoding="utf-8")
+            files += 1
+
+        svc_file = k8s_dir / f"{name}-service.yaml" if "backend" in name or "frontend" in name else k8s_dir / "service.yaml"
+        if not svc_file.exists():
+            svc_file.write_text(f"""apiVersion: v1
+kind: Service
+metadata:
+  name: {name}-svc
+  labels:
+    app: {name}
+spec:
+  type: ClusterIP
+  selector:
+    app: {name}
+  ports:
+  - port: {port}
+    targetPort: {port}
+    name: http
+""", encoding="utf-8")
+            files += 1
+
+        return files

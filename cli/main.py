@@ -113,7 +113,7 @@ def stop_cmd(
 
 @app.command(name="scaffold", help="🏗️  Generate a new Day-1 ready project or bootstrap DevOps into an existing repo")
 def scaffold_cmd(
-    name: str = typer.Argument(..., help="Project name (or '.' for current directory)"),
+    name: str = typer.Argument(".", help="Project name (or '.' for current directory)"),
     out: str = typer.Option(".", "--out", "-o", help="Output directory"),
     existing: bool = typer.Option(False, "--existing", "-e", help="Scaffold into an existing project without overwriting Dockerfile/code")
 ):
