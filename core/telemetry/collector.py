@@ -48,6 +48,9 @@ class ClusterState(BaseModel):
 
 class TelemetryCollector:
     def __init__(self):
+        self._last_k8s_time: float = 0.0
+        self._cached_k8s_services: Dict[str, Dict[str, Any]] = {}
+        self._k8s_api_client = None
         self._services_state: Dict[str, Dict[str, Any]] = {
             "api-gateway": {
                 "name": "api-gateway",
@@ -222,10 +225,6 @@ class TelemetryCollector:
                 svc["p99"] = 92.4
                 svc["mem"] = 580
                 svc["cpu"] = 410
-
-        self._last_k8s_time: float = 0.0
-        self._cached_k8s_services: Dict[str, Dict[str, Any]] = {}
-        self._k8s_api_client = None
 
     def get_cluster_state(self) -> ClusterState:
         host = self.get_host_metrics()
