@@ -223,55 +223,67 @@ class TelemetryCollector:
                 svc["mem"] = 580
                 svc["cpu"] = 410
 
+        self._last_k8s_time: float = 0.0
+        self._cached_k8s_services: Dict[str, Dict[str, Any]] = {}
+        self._k8s_api_client = None
+
     def get_cluster_state(self) -> ClusterState:
         host = self.get_host_metrics()
         
-        # Try to pull real Kubernetes state
+        # Try to pull real Kubernetes state (cached with 2s TTL)
         live_services = {}
         real_k8s_active = False
-        try:
-            from kubernetes import client, config
-            config.load_kube_config()
-            v1 = client.CoreV1Api()
-            apps_v1 = client.AppsV1Api()
-            
-            deployments = apps_v1.list_deployment_for_all_namespaces()
+        now = time.time()
+
+        if now - self._last_k8s_time < 2.0 and self._cached_k8s_services:
+            live_services = self._cached_k8s_services
             real_k8s_active = True
-            
-            for dep in deployments.items:
-                if dep.metadata.namespace in ["kube-system", "local-path-storage"]:
-                    continue
+        else:
+            try:
+                from kubernetes import client, config
+                if self._k8s_api_client is None:
+                    config.load_kube_config()
+                    self._k8s_api_client = client.AppsV1Api()
                 
-                name = dep.metadata.name
-                replicas = dep.spec.replicas or 1
-                available = dep.status.available_replicas or 0
+                deployments = self._k8s_api_client.list_deployment_for_all_namespaces(timeout_seconds=1)
+                real_k8s_active = True
                 
-                status = "Healthy"
-                if available < replicas:
-                    status = "Degraded"
-                if available == 0:
-                    status = "CrashLoopBackOff" # Simplification for real state
+                for dep in deployments.items:
+                    if dep.metadata.namespace in ["kube-system", "local-path-storage"]:
+                        continue
                     
-                live_services[name] = {
-                    "name": name,
-                    "namespace": dep.metadata.namespace,
-                    "version": "latest",
-                    "status": status,
-                    "replicas": replicas,
-                    "available": available,
-                    "cpu": 0,
-                    "mem": 0,
-                    "rps": 0.0,
-                    "p50": 0.0,
-                    "p95": 0.0,
-                    "p99": 0.0,
-                    "err": 0.0,
-                    "burn": 0.0,
-                    "commit": "unknown",
-                    "image": dep.spec.template.spec.containers[0].image
-                }
-        except Exception:
-            pass # Fallback to simulated data
+                    name = dep.metadata.name
+                    replicas = dep.spec.replicas or 1
+                    available = dep.status.available_replicas or 0
+                    
+                    status = "Healthy"
+                    if available < replicas:
+                        status = "Degraded"
+                    if available == 0:
+                        status = "CrashLoopBackOff"
+                        
+                    live_services[name] = {
+                        "name": name,
+                        "namespace": dep.metadata.namespace,
+                        "version": "latest",
+                        "status": status,
+                        "replicas": replicas,
+                        "available": available,
+                        "cpu": 0,
+                        "mem": 0,
+                        "rps": 0.0,
+                        "p50": 0.0,
+                        "p95": 0.0,
+                        "p99": 0.0,
+                        "err": 0.0,
+                        "burn": 0.0,
+                        "commit": "unknown",
+                        "image": dep.spec.template.spec.containers[0].image if dep.spec.template.spec.containers else "unknown"
+                    }
+                self._cached_k8s_services = live_services
+                self._last_k8s_time = now
+            except Exception:
+                pass  # Fallback to simulated data
 
         active_incidents = 0
         total_slo_burn = 0.0
