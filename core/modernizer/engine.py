@@ -157,42 +157,49 @@ class DevOpsModernizer:
             detected_stacks[rel_df] = framework
             items.extend(self._analyze_dockerfile(df, framework, user_name))
 
-        # 1.1 Check .dockerignore (Missing or Incomplete)
-        dockerignore_path = self.root_dir / ".dockerignore"
-        if dockerfiles and not dockerignore_path.exists():
-            items.append(OptimizationItem(
-                file_path=".dockerignore",
-                technology="DOCKER",
-                rule_id="DOCKER-005",
-                severity="HIGH",
-                title="Missing .dockerignore (Build Context Leak)",
-                issue="No .dockerignore found. Sensitive files (.env, .git), heavy directories (node_modules, uploads/), and cache will leak into the container build context.",
-                recommendation="Create a comprehensive, production-grade .dockerignore file.",
-                auto_fix_available=True,
-                original_snippet="[MISSING]",
-                optimized_snippet=self._get_recommended_dockerignore()
-            ))
-        elif dockerfiles and dockerignore_path.exists():
-            existing_di = dockerignore_path.read_text(encoding="utf-8", errors="ignore")
-            missing_critical = []
-            for critical_pattern in ["node_modules", ".env*", ".git", "uploads", "coverage", "dist", "build"]:
-                if critical_pattern not in existing_di:
-                    missing_critical.append(critical_pattern)
+        # 1.1 Check .dockerignore across all Dockerfile context directories (Root + Sub-services like backend/, frontend/)
+        docker_dirs = {df.parent for df in dockerfiles}
+        if dockerfiles:
+            docker_dirs.add(self.root_dir)
+
+        for d in docker_dirs:
+            di_path = d / ".dockerignore"
+            rel_di = str(di_path.relative_to(self.root_dir))
             
-            if missing_critical:
-                merged_content = existing_di.rstrip() + "\n\n# Added by DevOps-God Modernizer\n" + "\n".join(missing_critical) + "\n"
+            if not di_path.exists():
                 items.append(OptimizationItem(
-                    file_path=".dockerignore",
+                    file_path=rel_di,
                     technology="DOCKER",
                     rule_id="DOCKER-005",
-                    severity="MEDIUM",
-                    title="Incomplete .dockerignore (Leaking Context)",
-                    issue=f"Existing .dockerignore is missing critical exclusions: {', '.join(missing_critical)}. May leak binaries/secrets into image layers.",
-                    recommendation="Append missing patterns (node_modules, uploads/, .env*, .git) to .dockerignore.",
+                    severity="HIGH",
+                    title=f"Missing .dockerignore in {rel_di}",
+                    issue=f"No .dockerignore found in {d.name or 'root'}. Sensitive files (.env, .git), heavy directories (node_modules, uploads/), and cache will leak when building in this context.",
+                    recommendation=f"Create a production-grade .dockerignore file at {rel_di}.",
                     auto_fix_available=True,
-                    original_snippet=existing_di,
-                    optimized_snippet=merged_content
+                    original_snippet="[MISSING]",
+                    optimized_snippet=self._get_recommended_dockerignore()
                 ))
+            else:
+                existing_di = di_path.read_text(encoding="utf-8", errors="ignore")
+                missing_critical = []
+                for critical_pattern in ["node_modules", ".env*", ".git", "uploads", "coverage", "dist", "build"]:
+                    if critical_pattern not in existing_di:
+                        missing_critical.append(critical_pattern)
+                
+                if missing_critical:
+                    merged_content = existing_di.rstrip() + "\n\n# Added by DevOps-God Modernizer\n" + "\n".join(missing_critical) + "\n"
+                    items.append(OptimizationItem(
+                        file_path=rel_di,
+                        technology="DOCKER",
+                        rule_id="DOCKER-005",
+                        severity="MEDIUM",
+                        title=f"Incomplete .dockerignore in {rel_di}",
+                        issue=f"Existing {rel_di} is missing critical exclusions: {', '.join(missing_critical)}. May leak binaries/secrets into image layers.",
+                        recommendation=f"Append missing patterns (node_modules, uploads/, .env*, .git) to {rel_di}.",
+                        auto_fix_available=True,
+                        original_snippet=existing_di,
+                        optimized_snippet=merged_content
+                    ))
 
         # 2. Scan Kubernetes manifests
         for k8s_file in self._find_files(["*.yaml", "*.yml"]):
@@ -914,5 +921,8 @@ Original Dockerfile:
     def _find_files(self, patterns: List[str]) -> List[Path]:
         results = []
         for p in patterns:
-            results.extend(self.root_dir.glob(p))
+            # Recursive discovery ignoring .git and node_modules
+            for f in self.root_dir.rglob(p):
+                if not any(ignored in f.parts for ignored in [".git", "node_modules", ".pytest_cache", ".venv", "venv", "tmp"]):
+                    results.append(f)
         return sorted(list(set(results)))

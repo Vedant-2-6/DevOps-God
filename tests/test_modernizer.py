@@ -155,3 +155,29 @@ CMD node src/app.js
     assert 'CMD ["node", "src/app.js"]' in updated
     # 6. Verify production ENV
     assert "ENV NODE_ENV=production" in updated
+
+def test_modernize_multi_directory_dockerignore(tmp_path):
+    backend_dir = tmp_path / "backend"
+    backend_dir.mkdir(parents=True, exist_ok=True)
+    frontend_dir = tmp_path / "frontend"
+    frontend_dir.mkdir(parents=True, exist_ok=True)
+
+    (backend_dir / "Dockerfile").write_text("FROM node:20-alpine\nCMD [\"node\", \"index.js\"]\n")
+    (frontend_dir / "Dockerfile").write_text("FROM nginx:alpine\nCMD [\"nginx\", \"-g\", \"daemon off;\"]\n")
+
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
+    report = modernizer.scan()
+
+    di_items = [i for i in report.optimizations if i.rule_id == "DOCKER-005"]
+    # Expect .dockerignore flagged for root, backend, and frontend
+    assert len(di_items) >= 3
+
+    res = modernizer.apply_fixes()
+    assert res["success"] is True
+
+    # Verify .dockerignore exists in all 3 locations
+    assert (tmp_path / ".dockerignore").exists()
+    assert (backend_dir / ".dockerignore").exists()
+    assert (frontend_dir / ".dockerignore").exists()
+    assert "uploads/" in (backend_dir / ".dockerignore").read_text()
+
