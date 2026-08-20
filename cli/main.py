@@ -66,6 +66,37 @@ def deploy_cmd(
 ):
     run_deploy(service, version, strategy)
 
+@app.command(name="local-deploy", help="🐳 Build & run a scaffolded project on the local Docker daemon")
+def local_deploy_cmd(
+    project_dir: str = typer.Argument(..., help="Path to the project directory containing a Dockerfile"),
+    image: str = typer.Option("devops-god-app", "--image", "-i", help="Docker image name to build"),
+    port: int = typer.Option(0, "--port", "-p", help="Host port (0 = auto-assign)"),
+):
+    run_local_deploy(project_dir, image, port)
+
+@app.command(name="ps", help="📦 List all running DevOps-God containers")
+def ps_cmd():
+    from core.infrastructure.docker_runner import DockerRunner
+    from rich.table import Table
+    runner = DockerRunner()
+    rows = runner.list_running()
+    if not rows:
+        Console().print("[yellow]No running containers.[/yellow]")
+        return
+    t = Table(title="Running Containers", border_style="blue")
+    t.add_column("Name", style="cyan"); t.add_column("Status"); t.add_column("Ports")
+    for r in rows:
+        t.add_row(r["name"], r["status"], r["ports"])
+    Console().print(t)
+
+@app.command(name="stop", help="🛑 Stop and remove a running container")
+def stop_cmd(
+    name: str = typer.Argument(..., help="Container / image name to stop")
+):
+    from core.infrastructure.docker_runner import DockerRunner
+    ok = DockerRunner().stop(name)
+    Console().print(f"{'[green]✅ Stopped' if ok else '[red]❌ Failed to stop'} {name}[/]")
+
 @app.command(name="scaffold", help="🏗️  Generate a new Day-1 ready project with DevOps-God guardrails")
 def scaffold_cmd(
     name: str = typer.Argument(..., help="Project name"),

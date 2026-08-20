@@ -41,3 +41,6 @@ godops = "cli.main:app"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["cli*", "core*", "api*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
