@@ -169,18 +169,23 @@ class DevOpsModernizer:
         )
 
     def apply_fixes(self) -> Dict[str, Any]:
-        """Apply all auto-fixable upgrades and standardization changes in place."""
+        """Apply all auto-fixable upgrades and standardization changes in place in 1 unified batch."""
         report = self.scan()
         applied_count = 0
         modified_files = set()
+
+        # 1. Deduplicate files needing changes by technology
+        docker_files_to_fix = {}
+        k8s_files_to_fix = set()
+        wf_files_to_fix = set()
 
         for item in report.optimizations:
             if not item.auto_fix_available:
                 continue
 
             file_path = self.root_dir / item.file_path
-            
-            # Case 1: Create missing .dockerignore
+
+            # Create missing .dockerignore immediately
             if item.rule_id == "DOCKER-005":
                 file_path.write_text(item.optimized_snippet, encoding="utf-8")
                 applied_count += 1
@@ -190,31 +195,63 @@ class DevOpsModernizer:
             if not file_path.exists():
                 continue
 
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-
-            # Case 2: Upgrade Dockerfile
             if item.technology == "DOCKER":
-                updated_content = self._refactor_dockerfile(content, file_path)
-                if updated_content and updated_content != content:
-                    file_path.write_text(updated_content, encoding="utf-8")
-                    applied_count += 1
-                    modified_files.add(str(file_path))
-
-            # Case 3: Upgrade K8s resource limits & probes
+                rel_name = str(file_path.relative_to(self.root_dir))
+                if rel_name not in docker_files_to_fix:
+                    docker_files_to_fix[rel_name] = file_path.read_text(encoding="utf-8", errors="ignore")
             elif item.technology == "KUBERNETES":
-                updated_content = self._fix_k8s(content, item)
-                if updated_content != content:
+                k8s_files_to_fix.add(file_path)
+            elif item.technology == "GITHUB_ACTIONS":
+                wf_files_to_fix.add(file_path)
+
+        # 2. Modernize all Dockerfiles in ONE single unified AI Agent batch session!
+        if docker_files_to_fix:
+            from core.modernizer.agent_bridge import get_agent_bridge
+            agent_bridge = get_agent_bridge()
+
+            # Attempt 1: Unified multi-file batch via AI Agent (agy / claude)
+            batch_results = agent_bridge.batch_refactor_dockerfiles(
+                docker_files_to_fix,
+                self._project_context,
+                agent=self.target_agent
+            )
+
+            for rel_name, original_content in docker_files_to_fix.items():
+                file_path = self.root_dir / rel_name
+                updated_content = batch_results.get(rel_name)
+                
+                # Fallback to single-file LLM or deterministic AST if not in batch
+                if not updated_content:
+                    updated_content = self._refactor_dockerfile(original_content, file_path)
+
+                if updated_content and updated_content != original_content:
                     file_path.write_text(updated_content, encoding="utf-8")
                     applied_count += 1
                     modified_files.add(str(file_path))
 
-            # Case 4: Upgrade CI/CD workflows with security scanning
-            elif item.technology == "GITHUB_ACTIONS":
-                updated_content = self._fix_github_workflow(content, item)
-                if updated_content != content:
-                    file_path.write_text(updated_content, encoding="utf-8")
-                    applied_count += 1
-                    modified_files.add(str(file_path))
+        # 3. Modernize Kubernetes Manifests
+        for k8s_file in k8s_files_to_fix:
+            content = k8s_file.read_text(encoding="utf-8", errors="ignore")
+            updated_content = content
+            for item in report.optimizations:
+                if item.technology == "KUBERNETES" and str(self.root_dir / item.file_path) == str(k8s_file):
+                    updated_content = self._fix_k8s(updated_content, item)
+            if updated_content != content:
+                k8s_file.write_text(updated_content, encoding="utf-8")
+                applied_count += 1
+                modified_files.add(str(k8s_file))
+
+        # 4. Modernize GitHub Actions Workflows
+        for wf_file in wf_files_to_fix:
+            content = wf_file.read_text(encoding="utf-8", errors="ignore")
+            updated_content = content
+            for item in report.optimizations:
+                if item.technology == "GITHUB_ACTIONS" and str(self.root_dir / item.file_path) == str(wf_file):
+                    updated_content = self._fix_github_workflow(updated_content, item)
+            if updated_content != content:
+                wf_file.write_text(updated_content, encoding="utf-8")
+                applied_count += 1
+                modified_files.add(str(wf_file))
 
         return {
             "success": True,
