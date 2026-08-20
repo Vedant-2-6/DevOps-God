@@ -142,5 +142,21 @@ def serve_cmd(
 ):
     run_serve(host, port)
 
+@app.command(name="webhook-serve", help="💬 Start ChatOps webhook server (Prometheus + Slack integration)")
+def webhook_serve_cmd(
+    host: str = typer.Option("0.0.0.0", "--host", "-h", help="Host to bind"),
+    port: int = typer.Option(9000, "--port", "-p", help="Port to bind"),
+):
+    import uvicorn
+    from core.server.webhook_receiver import app as webhook_app
+    Console().print(
+        f"[bold green]🚀 ChatOps Webhook Server starting on http://{host}:{port}[/bold green]\n"
+        f"  POST /webhooks/prometheus — AlertManager\n"
+        f"  POST /webhooks/slack      — Slack slash commands\n"
+        f"  GET  /status              — Pending approvals\n"
+        f"  Docs: http://{host}:{port}/docs"
+    )
+    uvicorn.run(webhook_app, host=host, port=port, log_level="info")
+
 if __name__ == "__main__":
     app()
