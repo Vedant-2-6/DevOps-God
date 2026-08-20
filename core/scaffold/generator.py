@@ -60,15 +60,25 @@ CMD ["python", "src/main.py"]
             else:
                 preserved_existing = True
 
-            # 3. K8s Manifests (Helm/Kustomize equivalent)
+            # 3. K8s Manifests (Deployment, Service, HPA)
             k8s_dir = target / "k8s"
             k8s_dir.mkdir(exist_ok=True)
+            
+            # Detect port
+            port = "5000"
+            if (target / "package.json").exists():
+                port = "5000"
+            elif (target / "requirements.txt").exists() or (target / "pyproject.toml").exists():
+                port = "8000"
+
             dep_path = k8s_dir / "deployment.yaml"
             if not dep_path.exists():
                 deployment = f"""apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {project_name}
+  labels:
+    app: {project_name}
 spec:
   replicas: 3
   selector:
@@ -84,6 +94,9 @@ spec:
       containers:
       - name: {project_name}
         image: {project_name}:latest
+        ports:
+        - containerPort: {port}
+          name: http
         resources:
           limits:
             memory: "512Mi"
@@ -91,8 +104,64 @@ spec:
           requests:
             memory: "256Mi"
             cpu: "100m"
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: {port}
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: {port}
+          initialDelaySeconds: 5
+          periodSeconds: 10
 """
                 dep_path.write_text(deployment)
+                files_created += 1
+
+            svc_path = k8s_dir / "service.yaml"
+            if not svc_path.exists():
+                svc = f"""apiVersion: v1
+kind: Service
+metadata:
+  name: {project_name}-svc
+  labels:
+    app: {project_name}
+spec:
+  type: ClusterIP
+  selector:
+    app: {project_name}
+  ports:
+  - port: {port}
+    targetPort: {port}
+    name: http
+"""
+                svc_path.write_text(svc)
+                files_created += 1
+
+            hpa_path = k8s_dir / "hpa.yaml"
+            if not hpa_path.exists():
+                hpa = f"""apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {project_name}-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {project_name}
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 80
+"""
+                hpa_path.write_text(hpa)
                 files_created += 1
 
             # 4. Terraform IaC
