@@ -26,6 +26,7 @@ from cli.commands.serve import run_serve
 from cli.commands.scaffold import run_scaffold
 from cli.commands.pipeline import run_pipeline
 from cli.commands.modernize import run_modernize
+from cli.commands.plan import run_plan
 from cli.tui import run_tui
 
 app = typer.Typer(
@@ -119,6 +120,15 @@ def scaffold_cmd(
     profile: str = typer.Option("enterprise", "--profile", "-p", help="Scaffolding profile: 'enterprise' (Modular Azure/AWS Terraform + Azure DevOps/GitHub CI/CD) or 'k8s' (Kubernetes + Helm)")
 ):
     run_scaffold(name, out, allow_existing=existing, profile=profile)
+
+@app.command(name="plan", help="🏛️  Compare 3 cloud architecture tiers (Enterprise HA, Growth Mid-Scale, Budget) with pricing and generate godops-docs/")
+def plan_cmd(
+    cloud: str = typer.Option("aws", "--cloud", "-c", help="Cloud provider: aws, azure, gcp, oci, k8s"),
+    path: str = typer.Option(".", "--path", "-p", help="Target project directory"),
+    tier: str = typer.Option(None, "--tier", "-t", help="Tier to materialize: enterprise, growth, budget"),
+    apply: bool = typer.Option(False, "--apply", "-a", help="Materialize architecture assets and generate godops-docs/ report immediately")
+):
+    run_plan(cloud=cloud, project_dir=path, tier=tier, apply=apply)
 
 @app.command(name="apply", help="🚦 Run a guided implementation pipeline for a proposed infrastructure change")
 def apply_cmd(
