@@ -21,6 +21,63 @@ class DiagnosticReport(BaseModel):
 
 class AIDiagnostician:
     def diagnose(self, incident: Incident) -> DiagnosticReport:
+        from core.config import settings
+        import os
+        
+        api_key = settings.llm_api_key or os.environ.get("GEMINI_API_KEY")
+        if api_key:
+            return self._diagnose_with_llm(incident, api_key)
+        else:
+            from core.utils.logger import audit_logger
+            audit_logger.warning("No LLM API key configured. Falling back to rule-based diagnostics.")
+            return self._diagnose_rule_based(incident)
+
+    def _diagnose_with_llm(self, incident: Incident, api_key: str) -> DiagnosticReport:
+        import os
+        from google import genai
+        from google.genai import types
+        from core.config import settings
+        from core.utils.logger import audit_logger
+
+        audit_logger.info(f"Running Real LLM Diagnostics for {incident.id} using {settings.llm_model}")
+        client = genai.Client(api_key=api_key)
+
+        prompt = f"""
+You are an expert AI Site Reliability Engineer (SRE).
+Analyze the following Kubernetes incident and return a detailed diagnostic report.
+
+Incident Context:
+- ID: {incident.id}
+- Type: {incident.incident_type}
+- Target Service: {incident.service}
+- Severity: {incident.severity}
+- Title: {incident.title}
+
+Current Service Metrics Snapshot:
+{incident.metrics_snapshot}
+
+Task:
+Determine the most likely root cause category, explain the root cause summary, provide an evidence chain based on the metrics, 
+identify affected components, estimate the blast radius, suggest a fix, and recommend an automated action (e.g. AUTO_ROLLBACK, PATCH_RESOURCES, SCALE_OUT, CIRCUIT_BREAKER).
+
+Return the response strictly as a JSON object matching the DiagnosticReport schema.
+"""
+        
+        try:
+            response = client.models.generate_content(
+                model=settings.llm_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=DiagnosticReport,
+                )
+            )
+            return response.parsed
+        except Exception as e:
+            audit_logger.error(f"LLM Diagnosis failed: {e}. Falling back to rules.")
+            return self._diagnose_rule_based(incident)
+
+    def _diagnose_rule_based(self, incident: Incident) -> DiagnosticReport:
         if incident.incident_type == "OOMKilled":
             return DiagnosticReport(
                 incident_id=incident.id,

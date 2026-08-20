@@ -225,11 +225,61 @@ class TelemetryCollector:
 
     def get_cluster_state(self) -> ClusterState:
         host = self.get_host_metrics()
-        services_dict = {}
+        
+        # Try to pull real Kubernetes state
+        live_services = {}
+        real_k8s_active = False
+        try:
+            from kubernetes import client, config
+            config.load_kube_config()
+            v1 = client.CoreV1Api()
+            apps_v1 = client.AppsV1Api()
+            
+            deployments = apps_v1.list_deployment_for_all_namespaces()
+            real_k8s_active = True
+            
+            for dep in deployments.items:
+                if dep.metadata.namespace in ["kube-system", "local-path-storage"]:
+                    continue
+                
+                name = dep.metadata.name
+                replicas = dep.spec.replicas or 1
+                available = dep.status.available_replicas or 0
+                
+                status = "Healthy"
+                if available < replicas:
+                    status = "Degraded"
+                if available == 0:
+                    status = "CrashLoopBackOff" # Simplification for real state
+                    
+                live_services[name] = {
+                    "name": name,
+                    "namespace": dep.metadata.namespace,
+                    "version": "latest",
+                    "status": status,
+                    "replicas": replicas,
+                    "available": available,
+                    "cpu": 0,
+                    "mem": 0,
+                    "rps": 0.0,
+                    "p50": 0.0,
+                    "p95": 0.0,
+                    "p99": 0.0,
+                    "err": 0.0,
+                    "burn": 0.0,
+                    "commit": "unknown",
+                    "image": dep.spec.template.spec.containers[0].image
+                }
+        except Exception:
+            pass # Fallback to simulated data
+
         active_incidents = 0
         total_slo_burn = 0.0
+        services_dict = {}
 
-        for key, s in self._services_state.items():
+        source_state = live_services if real_k8s_active and live_services else self._services_state
+
+        for key, s in source_state.items():
             # Add slight dynamic jitter for realism
             jitter = random.uniform(-0.03, 0.03)
             current_rps = max(10.0, round(s["rps"] * (1 + jitter), 1))

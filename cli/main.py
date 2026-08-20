@@ -37,6 +37,11 @@ app = typer.Typer(
 def status_cmd():
     run_status()
 
+@app.command(name="init", help="🚀 Bootstrap a local DevOps-God Kubernetes cluster using Kind")
+def init_cmd():
+    from cli.commands.init import run_init
+    run_init()
+
 @app.command(name="audit", help="🛡️  Run DevSecOps security audit, OPA policy evaluation, and SBOM")
 def audit_cmd():
     run_audit()

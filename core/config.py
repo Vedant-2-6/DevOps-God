@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     audit_log_path: str = "devops_god_audit.log"
     log_level: str = "INFO"
 
+    # AI / LLM Configuration
+    llm_api_key: str = ""
+    llm_model: str = "gemini-2.5-pro"
+
     model_config = SettingsConfigDict(env_prefix="DEVOPS_GOD_", env_file=".env", extra="ignore")
 
 settings = Settings()
