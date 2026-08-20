@@ -7,12 +7,18 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 from core.modernizer.engine import DevOpsModernizer
+from core.modernizer.agent_bridge import get_agent_bridge
 
 console = Console()
 
-def run_modernize(path: str = ".", apply: bool = False):
+def run_modernize(path: str = ".", apply: bool = False, agent: str = "auto"):
     console.print(f"\n[bold cyan]🔍 Scanning DevOps Assets for Modernization & Standardization:[/bold cyan] {path}\n")
-    modernizer = DevOpsModernizer(root_dir=path)
+    
+    agent_bridge = get_agent_bridge()
+    active_agents = ", ".join(agent_bridge.available_agents) if agent_bridge.available_agents else "Deterministic Fallback Engine"
+    console.print(f"[dim]🤖 Active AI Modernization Engine: [bold cyan]{active_agents}[/bold cyan][/dim]\n")
+
+    modernizer = DevOpsModernizer(root_dir=path, agent=agent)
     
     if apply:
         res = modernizer.apply_fixes()
@@ -55,4 +61,4 @@ def run_modernize(path: str = ".", apply: bool = False):
         )
 
     console.print(t)
-    console.print("\n[bold yellow]💡 Tip:[/bold yellow] Run [bold cyan]godops modernize --apply[/bold cyan] to automatically apply all available upgrades and standardizations in place!\n")
+    console.print("\n[bold yellow]💡 Tip:[/bold yellow] Run [bold cyan]godops modernize --apply[/bold cyan] to automatically apply all available upgrades with AI agent intelligence!\n")

@@ -6,7 +6,7 @@ def test_modernize_detects_root_dockerfile(tmp_path):
     dockerfile = "FROM python:3.12-slim\nWORKDIR /app\nCOPY . .\nRUN pip install -r requirements.txt\nCMD [\"python\", \"app.py\"]\n"
     (tmp_path / "Dockerfile").write_text(dockerfile)
     
-    modernizer = DevOpsModernizer(root_dir=str(tmp_path))
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
     report = modernizer.scan()
     
     assert report.optimizations_found > 0
@@ -32,7 +32,7 @@ spec:
 """
     (tmp_path / "k8s-deploy.yaml").write_text(k8s_manifest)
     
-    modernizer = DevOpsModernizer(root_dir=str(tmp_path))
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
     result = modernizer.apply_fixes()
     
     assert result["success"] is True
@@ -74,7 +74,7 @@ CMD ["node", "src/app.js"]
 """
     (tmp_path / "Dockerfile").write_text(tagalong_dockerfile)
 
-    modernizer = DevOpsModernizer(root_dir=str(tmp_path))
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
     result = modernizer.apply_fixes()
 
     assert result["success"] is True
@@ -96,7 +96,7 @@ def test_modernize_multi_stack_frameworks(tmp_path):
     php_df = "FROM php:8.3-apache\nCOPY . /var/www/html/\nCMD [\"apache2-foreground\"]\n"
     (tmp_path / "Dockerfile.php").write_text(php_df)
 
-    modernizer = DevOpsModernizer(root_dir=str(tmp_path))
+    modernizer = DevOpsModernizer(root_dir=str(tmp_path), agent="none")
     result = modernizer.apply_fixes()
     assert result["success"] is True
 

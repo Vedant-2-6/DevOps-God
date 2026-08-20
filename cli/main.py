@@ -37,9 +37,10 @@ app = typer.Typer(
 @app.command(name="modernize", help="✨ Audit & auto-upgrade Dockerfiles, K8s, CI/CD, and IaC to production standards")
 def modernize_cmd(
     path: str = typer.Option(".", "--path", "-p", help="Target project directory"),
-    apply: bool = typer.Option(False, "--apply", "-a", help="Automatically apply all recommended upgrades in-place")
+    apply: bool = typer.Option(False, "--apply", "-a", help="Automatically apply all recommended upgrades in-place"),
+    agent: str = typer.Option("auto", "--agent", help="AI agent engine to use (auto, agy, claude, ollama, llm)")
 ):
-    run_modernize(path, apply=apply)
+    run_modernize(path, apply=apply, agent=agent)
 
 @app.command(name="status", help="📊 View live cluster topology, golden signals, and host metrics")
 def status_cmd():

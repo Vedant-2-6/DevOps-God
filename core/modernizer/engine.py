@@ -468,22 +468,58 @@ class DevOpsModernizer:
 
         return items
 
-    # ---------------------------------------------------------------------------
-    # Deep Refactoring Engine (AI-Powered with Deterministic Fallback)
-    # ---------------------------------------------------------------------------
+    def __init__(self, root_dir: str = ".", agent: str = "auto"):
+        self.root_dir = Path(root_dir)
+        self.target_agent = agent
+        self._project_context = self._gather_project_context()
 
     def _refactor_dockerfile(self, content: str, file_path: Path) -> str:
+        from core.modernizer.agent_bridge import get_agent_bridge
+        agent_bridge = get_agent_bridge()
+
+        prompt = self._build_modernizer_prompt(content, file_path)
+
+        # 1. Try local installed AI Agent CLI (agy, claude, ollama, llm)
+        agent_result = agent_bridge.refactor_with_agent(prompt, agent=self.target_agent)
+        if agent_result:
+            return agent_result
+
+        # 2. Try Gemini API directly if key is configured
         from core.config import settings
         api_key = settings.llm_api_key or os.environ.get("GEMINI_API_KEY")
-
-        # 1. Try Gemini LLM for deep, full-context semantic modernization
         if api_key:
             llm_result = self._modernize_dockerfile_with_llm(content, file_path, api_key)
             if llm_result:
                 return llm_result
 
-        # 2. Comprehensive Deterministic AST Refactorer
+        # 3. Comprehensive Deterministic AST Fallback Engine
         return self._safe_syntax_dockerfile_fix(content)
+
+    def _build_modernizer_prompt(self, content: str, file_path: Path) -> str:
+        project_summary = f"""
+Repository Context:
+- Detected Frameworks: {', '.join(self._project_context['frameworks']) or 'Standard Application'}
+- Manifest Files Present: {', '.join(self._project_context['manifest_files']) or 'None'}
+- Target Dockerfile: {file_path.name}
+"""
+        return f"""You are a Principal Cloud-Native Container Architect & SRE.
+Completely optimize and modernize the following Dockerfile according to top-tier enterprise production standards.
+
+{project_summary}
+
+Requirements:
+1. Multi-Stage Architecture: If single-stage or compilable/transpilable (React, Next.js, Go, Rust, Java, Python wheels), generate a clean builder stage and minimal runtime stage.
+2. Base Image Optimization: Use minimal, secure official images (Alpine, Debian Slim, or Distroless). Avoid generic fat Ubuntu images unless specifically required.
+3. Layer Cache Optimization: Copy lockfiles/manifests (package.json, poetry.lock, requirements.txt, go.mod, Cargo.toml) BEFORE running install/build commands.
+4. Non-Root Security: Detect the exact runtime in the final stage (Nginx -> USER nginx, Node -> USER node, Dotnet -> USER app, PHP -> USER www-data, Python -> USER nobody/appuser, Java -> USER 10001, Go -> USER nonroot). Ensure proper directory ownership.
+5. Standard Production ENVs: Add framework production flags (e.g. NODE_ENV=production, PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1, etc.).
+6. Syntax Safety: NEVER corrupt or split multiline commands or HEALTHCHECK instructions.
+7. Signal Handling: Use JSON array format for CMD/ENTRYPOINT (e.g. CMD ["node", "app.js"]).
+8. Return ONLY the raw Dockerfile code. Do NOT wrap in markdown backticks or explanations.
+
+Original Dockerfile:
+{content}
+"""
 
     def _modernize_dockerfile_with_llm(self, content: str, file_path: Path, api_key: str) -> Optional[str]:
         try:
