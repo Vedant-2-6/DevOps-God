@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel
+from core.scaffold import enterprise_templates
 
 
 class ScaffoldResult(BaseModel):
@@ -19,7 +20,13 @@ class ScaffoldGenerator:
     def __init__(self, template_dir: str = None):
         pass
 
-    def generate(self, project_name: str = ".", output_dir: str = ".", allow_existing: bool = False) -> ScaffoldResult:
+    def generate(
+        self,
+        project_name: str = ".",
+        output_dir: str = ".",
+        allow_existing: bool = False,
+        profile: str = "enterprise"
+    ) -> ScaffoldResult:
         try:
             curr_dir = Path(output_dir).resolve()
             
@@ -237,63 +244,14 @@ autoscaling:
 """, encoding="utf-8")
                 files_created += 1
 
-            # 4. Enterprise Terraform IaC (VPC, EKS, ECR, S3)
-            tf_dir = target / "terraform"
-            tf_dir.mkdir(exist_ok=True)
+            # 4. Terraform IaC: Enterprise Modular (Discova Pattern) or Standard
+            if profile in ("enterprise", "azure", "modular"):
+                files_created += self._generate_enterprise_terraform(target, project_name)
+                files_created += self._generate_enterprise_pipelines(target, project_name)
+            else:
+                files_created += self._generate_standard_terraform(target, project_name)
 
-            tf_main = tf_dir / "main.tf"
-            if not tf_main.exists():
-                tf_content = f"""terraform {{
-  required_version = ">= 1.5.0"
-  required_providers {{
-    aws = {{
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }}
-  }}
-}}
-
-provider "aws" {{
-  region = var.aws_region
-}}
-
-# Production ECR Container Registry
-resource "aws_ecr_repository" "app_repo" {{
-  name                 = "{project_name}"
-  image_tag_mutability = "IMMUTABLE"
-  image_scanning_configuration {{
-    scan_on_push = true
-  }}
-}}
-
-# S3 Bucket with Mandatory Encryption at Rest
-resource "aws_s3_bucket" "app_storage" {{
-  bucket_prefix = "{project_name}-storage-"
-}}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "storage_crypto" {{
-  bucket = aws_s3_bucket.app_storage.id
-  rule {{
-    apply_server_side_encryption_by_default {{
-      sse_algorithm = "AES256"
-    }}
-  }}
-}}
-"""
-                tf_main.write_text(tf_content, encoding="utf-8")
-                files_created += 1
-
-            tf_vars = tf_dir / "variables.tf"
-            if not tf_vars.exists():
-                tf_vars.write_text("""variable "aws_region" {
-  type        = string
-  default     = "us-east-1"
-  description = "Target AWS deployment region"
-}
-""", encoding="utf-8")
-                files_created += 1
-
-            # 5. Production Multi-Stage GitHub Actions Pipeline (.github/workflows/ci.yml)
+            # 5. Standard DevSecOps CI/CD Pipeline (.github/workflows/ci.yml)
             wf_dir = target / ".github" / "workflows"
             wf_dir.mkdir(parents=True, exist_ok=True)
             wf_ci = wf_dir / "ci.yml"
@@ -350,6 +308,150 @@ jobs:
             )
         except Exception as e:
             return ScaffoldResult(project_name=project_name, target_dir=str(output_dir), files_created=0, success=False, error=str(e))
+
+    def _generate_enterprise_terraform(self, target: Path, project_name: str) -> int:
+        files = 0
+        tf_dir = target / "terraform"
+        modules_dir = tf_dir / "modules"
+        env_dir = tf_dir / "env"
+
+        # 1. Modules
+        modules = {
+            "resource-group": enterprise_templates.get_module_resource_group(),
+            "acr": enterprise_templates.get_module_acr(),
+            "key-vault": enterprise_templates.get_module_keyvault(),
+            "app-service": enterprise_templates.get_module_app_service(),
+            "static-web-app": enterprise_templates.get_module_static_web_app(),
+        }
+
+        for mod_name, files_dict in modules.items():
+            mod_path = modules_dir / mod_name
+            mod_path.mkdir(parents=True, exist_ok=True)
+            for fname, fcontent in files_dict.items():
+                dest = mod_path / fname
+                if not dest.exists():
+                    dest.write_text(fcontent, encoding="utf-8")
+                    files += 1
+
+        # 2. Environments (dev, uat, prod)
+        for env in ["dev", "uat", "prod"]:
+            e_path = env_dir / env
+            e_path.mkdir(parents=True, exist_ok=True)
+            env_files = enterprise_templates.get_env_terraform(env, project_name)
+            for fname, fcontent in env_files.items():
+                dest = e_path / fname
+                if not dest.exists():
+                    dest.write_text(fcontent, encoding="utf-8")
+                    files += 1
+
+        return files
+
+    def _generate_enterprise_pipelines(self, target: Path, project_name: str) -> int:
+        files = 0
+        # 1. Azure Pipelines for Terraform & Backend
+        azure_tf_pipe = target / "azure-pipelines-terraform.yml"
+        if not azure_tf_pipe.exists():
+            azure_tf_pipe.write_text(enterprise_templates.get_azure_pipelines_terraform(project_name), encoding="utf-8")
+            files += 1
+
+        azure_be_pipe = target / "azure-pipelines-backend.yml"
+        if not azure_be_pipe.exists():
+            azure_be_pipe.write_text(enterprise_templates.get_azure_pipelines_backend(project_name), encoding="utf-8")
+            files += 1
+
+        # 2. GitHub Actions Workflow for Frontend Azure Static Web App
+        wf_dir = target / ".github" / "workflows"
+        wf_dir.mkdir(parents=True, exist_ok=True)
+        swa_wf = wf_dir / "deploy-azure-swa.yml"
+        if not swa_wf.exists():
+            swa_content = f"""name: Azure Static Web Apps Frontend CI/CD
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [ main, master ]
+
+jobs:
+  build_and_deploy:
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
+    runs-on: ubuntu-latest
+    name: Build and Deploy SWA
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build And Deploy to Azure Static Web App
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{{{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_{project_name.upper().replace('-', '_')} }}}}
+          action: "upload"
+          app_location: "/frontend"
+          api_location: ""
+          output_location: "dist"
+"""
+            swa_wf.write_text(swa_content, encoding="utf-8")
+            files += 1
+
+        return files
+
+    def _generate_standard_terraform(self, target: Path, project_name: str) -> int:
+        files = 0
+        tf_dir = target / "terraform"
+        tf_dir.mkdir(exist_ok=True)
+
+        tf_main = tf_dir / "main.tf"
+        if not tf_main.exists():
+            tf_content = f"""terraform {{
+  required_version = ">= 1.5.0"
+  required_providers {{
+    aws = {{
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }}
+  }}
+}}
+
+provider "aws" {{
+  region = var.aws_region
+}}
+
+# Production ECR Container Registry
+resource "aws_ecr_repository" "app_repo" {{
+  name                 = "{project_name}"
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {{
+    scan_on_push = true
+  }}
+}}
+
+# S3 Bucket with Mandatory Encryption at Rest
+resource "aws_s3_bucket" "app_storage" {{
+  bucket_prefix = "{project_name}-storage-"
+}}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "storage_crypto" {{
+  bucket = aws_s3_bucket.app_storage.id
+  rule {{
+    apply_server_side_encryption_by_default {{
+      sse_algorithm = "AES256"
+    }}
+  }}
+}}
+"""
+            tf_main.write_text(tf_content, encoding="utf-8")
+            files += 1
+
+        tf_vars = tf_dir / "variables.tf"
+        if not tf_vars.exists():
+            tf_vars.write_text("""variable "aws_region" {
+  type        = string
+  default     = "us-east-1"
+  description = "Target AWS deployment region"
+}
+""", encoding="utf-8")
+            files += 1
+
+        return files
 
     def _write_k8s_service_deployment(self, k8s_dir: Path, name: str, port: str, health_path: str) -> int:
         files = 0

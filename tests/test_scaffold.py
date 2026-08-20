@@ -6,7 +6,7 @@ from core.scaffold.generator import ScaffoldGenerator
 
 def test_scaffold_generator(tmp_path):
     generator = ScaffoldGenerator()
-    result = generator.generate("test-service", str(tmp_path))
+    result = generator.generate("test-service", str(tmp_path), profile="k8s")
     
     assert result.success is True
     assert result.files_created >= 9
@@ -46,7 +46,7 @@ def test_scaffold_generator_with_existing_dockerfile(tmp_path):
     (target_dir / "main.go").write_text("package main\n")
     
     # Scaffold with allow_existing=True
-    result = generator.generate("existing-service", str(tmp_path), allow_existing=True)
+    result = generator.generate("existing-service", str(tmp_path), allow_existing=True, profile="k8s")
     
     assert result.success is True
     assert result.preserved_existing is True
@@ -56,3 +56,30 @@ def test_scaffold_generator_with_existing_dockerfile(tmp_path):
     assert (target_dir / "k8s" / "deployment.yaml").exists()
     assert (target_dir / ".github" / "workflows" / "ci.yml").exists()
     assert (target_dir / "terraform" / "main.tf").exists()
+
+def test_scaffold_generator_enterprise_profile(tmp_path):
+    generator = ScaffoldGenerator()
+    result = generator.generate("tagalong-enterprise", str(tmp_path), profile="enterprise")
+
+    assert result.success is True
+    target = tmp_path / "tagalong-enterprise"
+
+    # 1. Modular Terraform
+    assert (target / "terraform" / "modules" / "resource-group" / "main.tf").exists()
+    assert (target / "terraform" / "modules" / "acr" / "main.tf").exists()
+    assert (target / "terraform" / "modules" / "key-vault" / "main.tf").exists()
+    assert (target / "terraform" / "modules" / "app-service" / "main.tf").exists()
+    assert (target / "terraform" / "modules" / "static-web-app" / "main.tf").exists()
+
+    # 2. Environments
+    assert (target / "terraform" / "env" / "dev" / "main.tf").exists()
+    assert (target / "terraform" / "env" / "dev" / "terraform.tfvars").exists()
+    assert (target / "terraform" / "env" / "uat" / "main.tf").exists()
+    assert (target / "terraform" / "env" / "prod" / "main.tf").exists()
+
+    # 3. Azure DevOps Pipelines & SWA GitHub Action
+    assert (target / "azure-pipelines-terraform.yml").exists()
+    assert "tfsec" in (target / "azure-pipelines-terraform.yml").read_text(encoding="utf-8")
+    assert (target / "azure-pipelines-backend.yml").exists()
+    assert "KV_REFRESH" in (target / "azure-pipelines-backend.yml").read_text(encoding="utf-8")
+    assert (target / ".github" / "workflows" / "deploy-azure-swa.yml").exists()

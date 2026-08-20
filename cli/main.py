@@ -115,9 +115,10 @@ def stop_cmd(
 def scaffold_cmd(
     name: str = typer.Argument(".", help="Project name (or '.' for current directory)"),
     out: str = typer.Option(".", "--out", "-o", help="Output directory"),
-    existing: bool = typer.Option(False, "--existing", "-e", help="Scaffold into an existing project without overwriting Dockerfile/code")
+    existing: bool = typer.Option(False, "--existing", "-e", help="Scaffold into an existing project without overwriting Dockerfile/code"),
+    profile: str = typer.Option("enterprise", "--profile", "-p", help="Scaffolding profile: 'enterprise' (Modular Azure/AWS Terraform + Azure DevOps/GitHub CI/CD) or 'k8s' (Kubernetes + Helm)")
 ):
-    run_scaffold(name, out, allow_existing=existing)
+    run_scaffold(name, out, allow_existing=existing, profile=profile)
 
 @app.command(name="apply", help="🚦 Run a guided implementation pipeline for a proposed infrastructure change")
 def apply_cmd(
