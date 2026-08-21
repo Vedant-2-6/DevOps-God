@@ -1,4 +1,4 @@
-﻿from typing import Optional
+from typing import Optional
 import json
 from pathlib import Path
 from rich.console import Console
@@ -37,7 +37,19 @@ class WizardOrchestrator:
             if not resume:
                 self.state = TuningState()
         
-        console.print("[bold cyan]🚀 Initializing Interactive Architecture Wizard...[/bold cyan]")
+        console.print("[bold cyan]🤖 Initializing Interactive Architecture Wizard...[/bold cyan]")
+        
+        from core.architecture.rag_client import ask_rag_assistant
+        from rich.prompt import Prompt
+        want_rag = Confirm.ask("\n[bold magenta]Do you have any architecture questions before we begin? (Powered by Agentic RAG)[/bold magenta]", default=False)
+        while want_rag:
+            question = Prompt.ask("[cyan]Ask DevOps-God:[/cyan]")
+            if question.lower() in ['exit', 'quit', 'no', 'none', 'nothing']:
+                break
+            console.print("[dim]Thinking...[/dim]")
+            answer = ask_rag_assistant(question)
+            console.print(Panel(answer, title="DevOps-God RAG Assistant", border_style="blue"))
+            want_rag = Confirm.ask("\n[bold magenta]Ask another question?[/bold magenta]", default=False)
         
         from core.architecture.wizard.compute import run_compute_node
         from core.architecture.wizard.frontend import run_frontend_node
