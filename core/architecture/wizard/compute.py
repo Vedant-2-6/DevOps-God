@@ -1,4 +1,4 @@
-﻿from rich.prompt import Prompt, IntPrompt
+﻿import questionary
 from rich.console import Console
 from core.architecture.inspector import CodebaseFingerprint
 from core.architecture.tuning_state import TuningState
@@ -7,9 +7,6 @@ console = Console()
 
 def run_compute_node(state: TuningState, fp: CodebaseFingerprint) -> TuningState:
     console.print(f"\n[dim]Detected Compute Profile: {fp.recommended_vcpu} vCPU, {fp.recommended_memory_mb} MB RAM[/dim]")
-    
-    # 1. Select Compute Model
-    choices = ["1", "2", "3", "4", "5"]
     
     if fp.needs_gpu:
         console.print("[bold yellow]⚠️ GPU/ML Workload Detected (TensorFlow/PyTorch). Restricting to GPU instances.[/bold yellow]")
@@ -20,60 +17,62 @@ def run_compute_node(state: TuningState, fp: CodebaseFingerprint) -> TuningState
     
     elif not fp.container_ready:
         console.print("[bold yellow]⚠️ Legacy/Non-containerizable app detected (e.g., raw Java WAR).[/bold yellow]")
-        console.print("Recommending Virtual Machine Scale Sets (VMSS) over PaaS/Serverless.")
         
-        console.print("  [1] Virtual Machine Scale Set (Auto-scaling VMs)")
-        console.print("  [2] Virtual Machine (Single, Dev/Test)")
-        
-        choice = Prompt.ask("Select Compute Model", choices=["1", "2"], default="1")
-        state.compute_model = "vmss" if choice == "1" else "vm"
+        choice = questionary.select(
+            "Select Compute Model",
+            choices=[
+                questionary.Choice("Virtual Machine Scale Set (Auto-scaling VMs) [Recommended]", "vmss"),
+                questionary.Choice("Virtual Machine (Single, Dev/Test)", "vm")
+            ]
+        ).ask()
+        state.compute_model = choice
         
     else:
         # Standard Container-ready Path
-        console.print("How do you want to HOST the backend?")
-        console.print("  [1] Container Apps (Serverless) - Scale-to-zero, event-driven")
+        choices = [
+            questionary.Choice("Container Apps (Serverless) - Scale-to-zero, event-driven", "container_app"),
+            questionary.Choice("App Service (PaaS) - Always-on, simple deployment", "app_service"),
+            questionary.Choice("Virtual Machine Scale Set - Full OS control, auto-scaling", "vmss"),
+            questionary.Choice("Managed Kubernetes (AKS/EKS/GKE) - Microservices, full control", "aks"),
+            questionary.Choice("Virtual Machine (Single) - Dev/Test only, no HA", "vm")
+        ]
         if fp.has_websockets:
-            console.print("      [yellow]⚠️ Note: WebSockets detected. Sticky sessions will be auto-configured.[/yellow]")
-            
-        console.print("  [2] App Service (PaaS) - Always-on, simple deployment")
+            console.print("[yellow]⚠️ Note: WebSockets detected. Sticky sessions will be auto-configured if using Container Apps.[/yellow]")
         if fp.has_grpc:
-            console.print("      [yellow]⚠️ Note: gRPC detected. Requires HTTP/2 configuration.[/yellow]")
+            console.print("[yellow]⚠️ Note: gRPC detected. Requires HTTP/2 configuration on App Service/Containers.[/yellow]")
             
-        console.print("  [3] Virtual Machine Scale Set - Full OS control, auto-scaling")
-        console.print("  [4] Managed Kubernetes (AKS/EKS/GKE) - Microservices, full control")
-        console.print("  [5] Virtual Machine (Single) - Dev/Test only, no HA")
-        
-        choice = Prompt.ask("Select Compute Model", choices=choices, default="1")
-        model_map = {"1": "container_app", "2": "app_service", "3": "vmss", "4": "aks", "5": "vm"}
-        state.compute_model = model_map[choice]
+        choice = questionary.select("Select Compute Model", choices=choices).ask()
+        state.compute_model = choice
 
     # 2. Select Scaling Strategy
-    if state.compute_model not in ["vm"]:  # Single VM doesn't scale
-        console.print("\nWhat scaling strategy fits your expected traffic?")
-        console.print("  [1] Burstable / Dev-Grade (0-3 replicas, cost-optimized)")
-        console.print("  [2] Standard Production (2-10 replicas)")
-        console.print("  [3] High Availability HA (Min 3 replicas, multi-AZ)")
-        console.print("  [4] Custom Manual Definition")
+    if state.compute_model not in ["vm"]:
+        scale_choice = questionary.select(
+            "What scaling strategy fits your expected traffic?",
+            choices=[
+                questionary.Choice("Burstable / Dev-Grade (0-3 replicas, cost-optimized)", "burstable"),
+                questionary.Choice("Standard Production (2-10 replicas)", "standard"),
+                questionary.Choice("High Availability HA (Min 3 replicas, multi-AZ)", "ha"),
+                questionary.Choice("Custom Manual Definition", "custom")
+            ]
+        ).ask()
         
-        scale_choice = Prompt.ask("Select Scaling Strategy", choices=["1", "2", "3", "4"], default="2")
-        
-        if scale_choice == "1":
+        if scale_choice == "burstable":
             state.compute_scaling = "burstable"
             state.compute_min_instances = 0 if state.compute_model == "container_app" else 1
             state.compute_max_instances = 3
-        elif scale_choice == "2":
+        elif scale_choice == "standard":
             state.compute_scaling = "standard"
             state.compute_min_instances = 2
             state.compute_max_instances = 10
-        elif scale_choice == "3":
+        elif scale_choice == "ha":
             state.compute_scaling = "ha"
             state.compute_min_instances = 3
             state.compute_max_instances = 20
         else:
             state.compute_scaling = "custom"
-            state.compute_min_instances = IntPrompt.ask("Minimum instances", default=2)
-            state.compute_max_instances = IntPrompt.ask("Maximum instances", default=10)
-            state.compute_target_cpu_pct = IntPrompt.ask("Target CPU scaling percentage", default=75)
+            state.compute_min_instances = int(questionary.text("Minimum instances", default="2").ask())
+            state.compute_max_instances = int(questionary.text("Maximum instances", default="10").ask())
+            state.compute_target_cpu_pct = int(questionary.text("Target CPU scaling percentage", default="75").ask())
     else:
         state.compute_scaling = "none"
         state.compute_min_instances = 1

@@ -1,4 +1,4 @@
-﻿from rich.prompt import Prompt, Confirm, IntPrompt
+﻿import questionary
 from rich.console import Console
 from core.architecture.inspector import CodebaseFingerprint
 from core.architecture.tuning_state import TuningState
@@ -20,25 +20,31 @@ def run_queue_node(state: TuningState, fp: CodebaseFingerprint, cloud: str) -> T
     elif "rabbitmq" in fp.message_queues or "celery" in fp.message_queues:
         state.queue_service = "service_bus" if cloud == "azure" else "sqs"
     elif "bullmq" in fp.message_queues:
-        state.queue_service = "redis" # Will use the cache service provisioned earlier
+        state.queue_service = "redis"
         
     if state.queue_service != "redis":
         console.print(f"[green]Auto-selected Queue Service based on cloud: {state.queue_service}[/green]")
         
-        console.print("\nDelivery Guarantee:")
-        console.print("  [1] At-least-once (Messages may duplicate, handle idempotently in code)")
-        console.print("  [2] Exactly-once (Higher cost, strict FIFO)")
-        deliv_choice = Prompt.ask("Select Guarantee", choices=["1", "2"], default="1")
-        state.queue_delivery = "at_least_once" if deliv_choice == "1" else "exactly_once"
+        deliv_choice = questionary.select(
+            "Select Guarantee",
+            choices=[
+                questionary.Choice("At-least-once (Messages may duplicate, handle idempotently in code)", "at_least_once"),
+                questionary.Choice("Exactly-once (Higher cost, strict FIFO)", "exactly_once")
+            ]
+        ).ask()
+        state.queue_delivery = deliv_choice
         
-        state.queue_dlq_enabled = Confirm.ask("\nEnable Dead Letter Queue (DLQ) for failed messages?", default=True)
-        state.queue_retention_days = IntPrompt.ask("Message Retention (Days)", default=7)
-        state.queue_visibility_timeout_s = IntPrompt.ask("Visibility Timeout (Seconds) - should be > longest job", default=30)
+        state.queue_dlq_enabled = questionary.confirm("Enable Dead Letter Queue (DLQ) for failed messages?", default=True).ask()
+        state.queue_retention_days = int(questionary.text("Message Retention (Days)", default="7").ask())
+        state.queue_visibility_timeout_s = int(questionary.text("Visibility Timeout (Seconds) - should be > longest job", default="30").ask())
     
-    console.print("\nWorker Scaling Strategy:")
-    console.print("  [1] KEDA (Event-driven auto-scaling based on queue depth)")
-    console.print("  [2] Fixed count (Manual scaling)")
-    scale_choice = Prompt.ask("Select Scaling", choices=["1", "2"], default="1")
-    state.queue_worker_scaling = "keda" if scale_choice == "1" else "fixed"
+    scale_choice = questionary.select(
+        "Worker Scaling Strategy:",
+        choices=[
+            questionary.Choice("KEDA (Event-driven auto-scaling based on queue depth)", "keda"),
+            questionary.Choice("Fixed count (Manual scaling)", "fixed")
+        ]
+    ).ask()
+    state.queue_worker_scaling = scale_choice
     
     return state

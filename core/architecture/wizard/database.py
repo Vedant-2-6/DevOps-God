@@ -1,4 +1,4 @@
-﻿from rich.prompt import Prompt, Confirm, IntPrompt
+﻿import questionary
 from rich.console import Console
 from core.architecture.inspector import CodebaseFingerprint
 from core.architecture.tuning_state import TuningState
@@ -14,87 +14,115 @@ def run_database_node(state: TuningState, fp: CodebaseFingerprint, cloud: str) -
 
     cloud = cloud.lower()
     
-    # 1. Main Database
     if "mongodb" in fp.databases:
         console.print("\n[bold]Detected: MongoDB[/bold]")
         if cloud == "azure":
-            console.print("  [1] Azure Cosmos DB for MongoDB vCore (Recommended for Azure)")
-            console.print("  [2] MongoDB Atlas (Cross-cloud)")
-            console.print("  [3] Self-managed MongoDB on VM")
-            choice = Prompt.ask("Select Service", choices=["1", "2", "3"], default="1")
-            state.db_service = {"1": "cosmos_mongo", "2": "atlas", "3": "vm_mongo"}[choice]
+            choice = questionary.select(
+                "Select Service",
+                choices=[
+                    questionary.Choice("Azure Cosmos DB for MongoDB vCore (Recommended for Azure)", "cosmos_mongo"),
+                    questionary.Choice("MongoDB Atlas (Cross-cloud)", "atlas"),
+                    questionary.Choice("Self-managed MongoDB on VM", "vm_mongo")
+                ]
+            ).ask()
+            state.db_service = choice
         elif cloud == "aws":
-            console.print("  [1] Amazon DocumentDB (MongoDB API)")
-            console.print("  [2] MongoDB Atlas (Cross-cloud)")
-            choice = Prompt.ask("Select Service", choices=["1", "2"], default="1")
-            state.db_service = {"1": "documentdb", "2": "atlas"}[choice]
+            choice = questionary.select(
+                "Select Service",
+                choices=[
+                    questionary.Choice("Amazon DocumentDB (MongoDB API)", "documentdb"),
+                    questionary.Choice("MongoDB Atlas (Cross-cloud)", "atlas")
+                ]
+            ).ask()
+            state.db_service = choice
         else:
             state.db_service = "atlas"
             
-        console.print("\nMongoDB Replication Mode:")
-        console.print("  [1] Replica Set (3 nodes) - Production default")
-        console.print("  [2] Standalone - Dev/Test only")
-        console.print("  [3] Sharded Cluster - High scale")
-        state.db_replication_mode = {"1": "replica_set", "2": "standalone", "3": "sharded"}[Prompt.ask("Select Replication", choices=["1", "2", "3"], default="1")]
+        state.db_replication_mode = questionary.select(
+            "MongoDB Replication Mode",
+            choices=[
+                questionary.Choice("Replica Set (3 nodes) - Production default", "replica_set"),
+                questionary.Choice("Standalone - Dev/Test only", "standalone"),
+                questionary.Choice("Sharded Cluster - High scale", "sharded")
+            ]
+        ).ask()
 
     elif "postgresql" in fp.databases:
         console.print("\n[bold]Detected: PostgreSQL[/bold]")
         if cloud == "aws":
-            console.print("  [1] Amazon Aurora PostgreSQL Serverless v2 (Recommended)")
-            console.print("  [2] Amazon RDS for PostgreSQL")
-            choice = Prompt.ask("Select Service", choices=["1", "2"], default="1")
-            state.db_service = "aurora_postgres" if choice == "1" else "rds_postgres"
+            choice = questionary.select(
+                "Select Service",
+                choices=[
+                    questionary.Choice("Amazon Aurora PostgreSQL Serverless v2 (Recommended)", "aurora_postgres"),
+                    questionary.Choice("Amazon RDS for PostgreSQL", "rds_postgres")
+                ]
+            ).ask()
+            state.db_service = choice
         elif cloud == "azure":
             state.db_service = "flexible_postgres"
             console.print("[green]Auto-selected: Azure Database for PostgreSQL Flexible Server[/green]")
         
-        console.print("\nHigh Availability (HA) Mode:")
-        console.print("  [1] Zone-redundant HA (Auto-failover across AZs)")
-        console.print("  [2] Same-zone standby")
-        console.print("  [3] No HA (Dev/Test)")
-        state.db_ha_mode = {"1": "zone_redundant", "2": "same_zone", "3": "none"}[Prompt.ask("Select HA Mode", choices=["1", "2", "3"], default="1")]
+        state.db_ha_mode = questionary.select(
+            "High Availability (HA) Mode",
+            choices=[
+                questionary.Choice("Zone-redundant HA (Auto-failover across AZs)", "zone_redundant"),
+                questionary.Choice("Same-zone standby", "same_zone"),
+                questionary.Choice("No HA (Dev/Test)", "none")
+            ]
+        ).ask()
         
-        state.db_read_replicas = IntPrompt.ask("\nNumber of Read Replicas (for reporting/scale)", default=0)
+        state.db_read_replicas = int(questionary.text("Number of Read Replicas (for reporting/scale)", default="0").ask())
 
     elif "mysql" in fp.databases:
         console.print("\n[bold]Detected: MySQL[/bold]")
-        state.db_service = f"{cloud}_mysql" # Simplified mapping for now
+        state.db_service = f"{cloud}_mysql"
         
-        console.print("\nHigh Availability (HA) Mode:")
-        console.print("  [1] Zone-redundant HA")
-        console.print("  [2] No HA")
-        state.db_ha_mode = "zone_redundant" if Prompt.ask("Select HA Mode", choices=["1", "2"], default="1") == "1" else "none"
+        state.db_ha_mode = questionary.select(
+            "High Availability (HA) Mode",
+            choices=[
+                questionary.Choice("Zone-redundant HA", "zone_redundant"),
+                questionary.Choice("No HA", "none")
+            ]
+        ).ask()
 
-    # Common DB internals
     if state.db_service:
-        state.db_backup_days = IntPrompt.ask("\nBackup Retention (Days)", default=7)
-        state.db_private_endpoint = Confirm.ask("Use Private Endpoints? (Disables public internet access to DB)", default=True)
+        state.db_backup_days = int(questionary.text("Backup Retention (Days)", default="7").ask())
+        state.db_private_endpoint = questionary.confirm("Use Private Endpoints? (Disables public internet access to DB)", default=True).ask()
         if state.db_private_endpoint:
             console.print("[green]✅ Private Endpoint selected. Database will only be accessible from within the VNet/VPC.[/green]")
 
-    # 2. Redis / Cache
     if "redis" in fp.databases:
         console.print("\n[bold]Detected: Redis[/bold]")
-        console.print("  [1] Managed Cloud Redis (Azure Cache / AWS ElastiCache / Memorystore)")
-        console.print("  [2] Upstash Redis (Serverless)")
-        cache_choice = Prompt.ask("Select Cache Service", choices=["1", "2"], default="1")
-        state.cache_service = "managed_redis" if cache_choice == "1" else "upstash"
+        cache_choice = questionary.select(
+            "Select Cache Service",
+            choices=[
+                questionary.Choice("Managed Cloud Redis (Azure Cache / AWS ElastiCache / Memorystore)", "managed_redis"),
+                questionary.Choice("Upstash Redis (Serverless)", "upstash")
+            ]
+        ).ask()
+        state.cache_service = cache_choice
         
-        console.print("\nPersistence Mode:")
-        console.print("  [1] None (Pure cache, data lost on restart)")
-        console.print("  [2] RDB (Periodic snapshots)")
-        console.print("  [3] AOF (Append-only, fully durable - required if used as message broker)")
+        default_persist = "aof" if "bullmq" in fp.message_queues else "none"
+        state.cache_persistence = questionary.select(
+            "Persistence Mode",
+            choices=[
+                questionary.Choice("None (Pure cache, data lost on restart)", "none"),
+                questionary.Choice("RDB (Periodic snapshots)", "rdb"),
+                questionary.Choice("AOF (Append-only, fully durable - required if used as message broker)", "aof")
+            ],
+            default=default_persist
+        ).ask()
         
-        default_persist = "3" if "bullmq" in fp.message_queues else "1"
-        persist_choice = Prompt.ask("Select Persistence", choices=["1", "2", "3"], default=default_persist)
-        state.cache_persistence = {"1": "none", "2": "rdb", "3": "aof"}[persist_choice]
-        
-        console.print("\nEviction Policy:")
-        console.print("  [1] allkeys-lru (Standard cache)")
-        console.print("  [2] noeviction (Required if Redis is used as a primary queue store)")
-        evict_choice = Prompt.ask("Select Eviction", choices=["1", "2"], default="2" if "bullmq" in fp.message_queues else "1")
-        state.cache_eviction = "allkeys-lru" if evict_choice == "1" else "noeviction"
+        default_evict = "noeviction" if "bullmq" in fp.message_queues else "allkeys-lru"
+        state.cache_eviction = questionary.select(
+            "Eviction Policy",
+            choices=[
+                questionary.Choice("allkeys-lru (Standard cache)", "allkeys-lru"),
+                questionary.Choice("noeviction (Required if Redis is used as a primary queue store)", "noeviction")
+            ],
+            default=default_evict
+        ).ask()
 
-        state.cache_private_endpoint = Confirm.ask("\nUse Private Endpoint for Cache?", default=True)
+        state.cache_private_endpoint = questionary.confirm("Use Private Endpoint for Cache?", default=True).ask()
 
     return state
