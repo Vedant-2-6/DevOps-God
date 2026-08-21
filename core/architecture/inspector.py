@@ -38,8 +38,17 @@ class CodebaseFingerprint(BaseModel):
     has_file_uploads: bool = False      # multer, formidable, local uploads folder
     uses_cloud_storage_sdk: bool = False # boto3, @aws-sdk/s3, @azure/storage-blob
     
+    # Phase 0 Expanded Detection Signals
+    has_ssr_frontend: bool = False      # next, nuxt, sveltekit
+    has_graphql: bool = False           # graphql, apollo-server
+    has_grpc: bool = False              # grpc, .proto
+    has_payments: bool = False          # stripe, paypal
+    has_auth: bool = False              # passport, jwt, oauth
+    needs_gpu: bool = False             # torch, tensorflow, onnx
+    has_webrtc: bool = False            # simple-peer, pion
+    
     # Workload Sizing Profile
-    is_heavy_compute: bool = False      # OCR (tesseract), ML (tensorflow/torch), video (ffmpeg)
+    is_heavy_compute: bool = False      # OCR (tesseract), video (ffmpeg)
     recommended_vcpu: float = 0.5
     recommended_memory_mb: int = 512
     container_ready: bool = True
@@ -134,6 +143,20 @@ class DeepCodebaseInspector:
                     if "@aws-sdk/client-s3" in deps or "aws-sdk" in deps or "@azure/storage-blob" in deps:
                         fp.uses_cloud_storage_sdk = True
 
+                    # Phase 0 Expanded Signals
+                    if "next" in deps or "nuxt" in deps or "@sveltejs/kit" in deps:
+                        fp.has_ssr_frontend = True
+                        fp.summary_findings.append("Server-Side Rendered frontend detected — cannot use pure static hosting.")
+                    if "graphql" in deps or "apollo-server" in deps:
+                        fp.has_graphql = True
+                    if "stripe" in deps or "paypal" in deps:
+                        fp.has_payments = True
+                        fp.summary_findings.append("Payment gateway SDKs detected — highly recommends WAF & End-to-End SSL.")
+                    if "passport" in deps or "jsonwebtoken" in deps or "next-auth" in deps:
+                        fp.has_auth = True
+                    if "simple-peer" in deps or "mediasoup" in deps:
+                        fp.has_webrtc = True
+
                     # Heavy Compute (OCR / ML)
                     if "tesseract.js" in deps or "sharp" in deps:
                         fp.is_heavy_compute = True
@@ -179,11 +202,16 @@ class DeepCodebaseInspector:
                     if "celery" in content:
                         fp.message_queues.append("celery")
                         fp.summary_findings.append("Celery asynchronous worker queue detected — requires Redis / SQS broker.")
-                    if "torch" in content or "tensorflow" in content or "opencv" in content:
+                    if "torch" in content or "tensorflow" in content or "opencv" in content or "onnx" in content:
+                        fp.needs_gpu = True
                         fp.is_heavy_compute = True
-                        fp.summary_findings.append("PyTorch/TensorFlow ML workload detected — recommends high-memory/GPU compute.")
+                        fp.summary_findings.append("PyTorch/TensorFlow ML workload detected — recommends GPU-enabled compute.")
                     if "boto3" in content:
                         fp.uses_cloud_storage_sdk = True
+                    if "grpcio" in content:
+                        fp.has_grpc = True
+                    if "stripe" in content:
+                        fp.has_payments = True
 
                     framework = "FastAPI" if "fastapi" in content else ("Django" if "django" in content else ("Flask" if "flask" in content else "Python App"))
                     port = 8000 if framework in ("FastAPI", "Django") else 5000
@@ -216,6 +244,14 @@ class DeepCodebaseInspector:
                     fp.databases.append("mongodb")
                 if "kafka" in content.lower():
                     fp.message_queues.append("kafka")
+                if "grpc" in content.lower():
+                    fp.has_grpc = True
+
+                # Check if Dockerfile exists for this Java project
+                has_dockerfile = (f.parent / "Dockerfile").exists() or (root / "Dockerfile").exists()
+                if not has_dockerfile and f.suffix == ".war":
+                    fp.container_ready = False
+                    fp.summary_findings.append("Java WAR detected without Dockerfile — recommends traditional VMSS over containers.")
 
                 fp.recommended_memory_mb = 2048
                 fp.summary_findings.append("Java/Spring Boot application detected — requires minimum 2GB JVM heap.")
@@ -266,7 +302,10 @@ class DeepCodebaseInspector:
                     fp.uses_cloud_storage_sdk = True
 
     def _calculate_compute_profile(self, fp: CodebaseFingerprint):
-        if fp.is_heavy_compute:
+        if fp.needs_gpu:
+            fp.recommended_vcpu = 4.0
+            fp.recommended_memory_mb = 16384 # Need heavy RAM for GPU staging
+        elif fp.is_heavy_compute:
             fp.recommended_vcpu = 1.0
             fp.recommended_memory_mb = 2048
         elif "Java" in fp.primary_language:

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: DevOps-God
+  labels:
+    name: DevOps-God
+    managed-by: devops-god

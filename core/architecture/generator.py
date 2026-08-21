@@ -4,40 +4,49 @@ CNCF-standard Kubernetes manifests, Prometheus/Grafana Golden Signals, and store
 Architecture Report in `godops-docs/ARCHITECTURE_REPORT.md`.
 """
 import os
-import json
 from pathlib import Path
 from typing import List, Dict, Any, Optional
+import json
+
 from core.architecture.models import ArchitectureOption, ArchitectureReport
+from core.architecture.tuning_state import TuningState
 
 
 class ArchitectureGenerator:
-    def generate(self, target_dir: str, option: ArchitectureOption, project_name: str = "app") -> ArchitectureReport:
-        target = Path(target_dir).resolve()
-        target.mkdir(parents=True, exist_ok=True)
+    def generate(
+        self,
+        root_dir: str,
+        option: ArchitectureOption,
+        project_name: str,
+        tuning_state: Optional[TuningState] = None
+    ) -> ArchitectureReport:
+        root = Path(root_dir).resolve()
+        name = project_name.lower().replace(" ", "-")
+        root.mkdir(parents=True, exist_ok=True)
         files_created = []
 
         # 1. Generate Docs Directory & Architecture Report (godops-docs/)
-        docs_dir = target / "godops-docs"
+        docs_dir = root / "godops-docs"
         docs_dir.mkdir(parents=True, exist_ok=True)
         report_path = docs_dir / "ARCHITECTURE_REPORT.md"
         report_content = self._build_markdown_report(project_name, option)
         report_path.write_text(report_content, encoding="utf-8")
-        files_created.append(str(report_path.relative_to(target)))
+        files_created.append(str(report_path.relative_to(root)))
 
         # 2. Generate CNCF-Standard Kubernetes Manifests
-        k8s_dir = target / "k8s"
+        k8s_dir = root / "k8s"
         k8s_dir.mkdir(parents=True, exist_ok=True)
         files_created.extend(self._generate_cncf_k8s(k8s_dir, project_name, option))
 
         # 3. Generate CNCF-Standard Observability (Grafana Golden Signals + Prometheus Alerts)
-        obs_dir = target / "observability"
+        obs_dir = root / "observability"
         obs_dir.mkdir(parents=True, exist_ok=True)
         files_created.extend(self._generate_cncf_observability(obs_dir, project_name, option))
 
-        # 4. Generate Cloud-Specific Modular Terraform
-        tf_dir = target / "terraform"
+        # 4. Generate Modular Terraform
+        tf_dir = root / "terraform"
         tf_dir.mkdir(parents=True, exist_ok=True)
-        files_created.extend(self._generate_modular_terraform(tf_dir, project_name, option))
+        files_created.extend(self._generate_modular_terraform(tf_dir, project_name, option, tuning_state))
 
         return ArchitectureReport(
             project_name=project_name,
@@ -365,7 +374,7 @@ spec:
     # -------------------------------------------------------------------------
     # Cloud-Specific Modular Terraform Generator (Real-World Enterprise Modules)
     # -------------------------------------------------------------------------
-    def _generate_modular_terraform(self, tf_dir: Path, name: str, opt: ArchitectureOption) -> List[str]:
+    def _generate_modular_terraform(self, tf_dir: Path, name: str, opt: ArchitectureOption, tuning_state: Optional[TuningState] = None) -> List[str]:
         files = []
         cloud = opt.cloud_provider.lower()
         tier = opt.tier_name.lower()
@@ -376,10 +385,10 @@ spec:
         template_data = None
         if cloud == "azure":
             from core.architecture.cloud_templates import get_azure_templates
-            template_data = get_azure_templates(name, tier, db_type)
+            template_data = get_azure_templates(name, tier, db_type, tuning_state)
         elif cloud == "aws":
             from core.architecture.cloud_templates import get_aws_templates
-            template_data = get_aws_templates(name, tier, db_type)
+            template_data = get_aws_templates(name, tier, db_type, tuning_state)
 
         if template_data:
             modules_dir = tf_dir / "modules"

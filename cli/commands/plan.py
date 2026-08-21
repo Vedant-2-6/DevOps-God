@@ -71,81 +71,26 @@ def run_plan(
     # Generate plan for the chosen cloud
     plan = planner.plan(project_name=project_name, cloud_provider=selected_cloud, root_dir=str(target), fingerprint=fp)
 
-    # 2. Step 2: Display 3 Architectural Tiers Table
-    table = Table(title=f"Architectural Options for {selected_cloud.upper()} ({project_name})", border_style="cyan", header_style="bold magenta")
-    table.add_column("Key", style="dim", width=4)
-    table.add_column("Tier", style="bold cyan", width=14)
-    table.add_column("Monthly Spend ($)", style="bold green", width=18)
-    table.add_column("Concurrency / Capacity", style="yellow", width=25)
-    table.add_column("SLA", style="bold white", width=10)
-    table.add_column("Tailored Cloud Services", style="white", width=42)
-
-    tier_map = {"1": "enterprise", "2": "growth", "3": "budget"}
-    for idx, tier_key in [("1", "enterprise"), ("2", "growth"), ("3", "budget")]:
-        opt = plan.options.get(tier_key)
-        if opt:
-            services_short = ", ".join(s.service_name.split()[0] + " " + s.service_name.split()[1] if len(s.service_name.split()) > 1 else s.service_name for s in opt.services[:4])
-            rec_tag = " [bold green](RECOMMENDED)[/bold green]" if tier_key == plan.recommended_tier else ""
-            table.add_row(
-                idx,
-                f"{tier_key.upper()}{rec_tag}",
-                f"${opt.estimated_monthly_cost_min:.0f} - ${opt.estimated_monthly_cost_max:.0f} /mo",
-                opt.max_concurrent_users,
-                opt.sla,
-                services_short
-            )
-
-    console.print(table)
-    console.print()
-
-    # 3. Step 3: Print Detailed Breakdown of Each Option
-    for tier_key in ["enterprise", "growth", "budget"]:
-        opt = plan.options.get(tier_key)
-        if opt:
-            s_list = "\n".join(f"  • [bold]{s.service_name}[/bold] ({s.tier_spec}) ➔ [green]${s.monthly_cost_usd:.2f}/mo[/green]" for s in opt.services)
-            console.print(Panel(
-                f"[bold]{opt.title}[/bold]\n"
-                f"[dim]{opt.badge}[/dim]\n\n"
-                f"[yellow]Summary:[/yellow] {opt.summary}\n\n"
-                f"[yellow]Bill of Materials (Tailored to Codebase AST):[/yellow]\n{s_list}\n\n"
-                f"[yellow]Best For:[/yellow] {opt.best_for}",
-                title=f"Tier: {tier_key.upper()}",
-                border_style="green" if tier_key == "growth" else "blue"
-            ))
-
-    # 4. Step 4: Interactive Selection or Automated Dispatch
-    selected_tier = None
-    if tier:
-        selected_tier = tier_map.get(tier.lower(), tier.lower())
-
-    if not selected_tier:
-        if interactive and sys.stdin.isatty():
-            choice = Prompt.ask(
-                "\n[bold yellow]Select Architecture Tier to materialize[/bold yellow] ([bold green]1[/bold green]: Enterprise HA, [bold green]2[/bold green]: Growth Mid-Scale, [bold green]3[/bold green]: Budget, [bold red]q[/bold red]: Quit)",
-                choices=["1", "2", "3", "enterprise", "growth", "budget", "q", "quit"],
-                default="2"
-            )
-            if choice.lower() in ("q", "quit"):
-                console.print("[dim]Exiting architecture planner without modifying files.[/dim]")
-                return
-            selected_tier = tier_map.get(choice.lower(), choice.lower())
-        else:
-            console.print("[bold yellow]To generate the personalized infrastructure, modular Terraform, CNCF manifests, and godops-docs/ report:[/bold yellow]")
-            console.print(f"Run: [bold green]godops plan --cloud {selected_cloud} --tier growth --apply[/bold green]\n")
+    # 2. Invoke the Finite State Machine Wizard (RAG-Assistant inspired)
+    from core.architecture.wizard.orchestrator import WizardOrchestrator
+    
+    orchestrator = WizardOrchestrator(fp, selected_cloud)
+    if interactive and not is_automated and sys.stdin.isatty():
+        tuning_state = orchestrator.run()
+        # Create a single dynamic "tier" based on tuning state
+        chosen_option = plan.options[plan.recommended_tier]
+        chosen_option.title = "Hyper-Personalized Expert Infrastructure"
+        chosen_option.badge = "Tailored via Wizard"
+        plan.tuning_state = tuning_state
+    else:
+        # Non-interactive / CI/CD mode
+        tier_map = {"1": "enterprise", "2": "growth", "3": "budget"}
+        selected_tier = tier_map.get(tier.lower(), tier.lower()) if tier else plan.recommended_tier
+        if selected_tier not in plan.options:
+            console.print(f"[red]Invalid tier: {selected_tier}. Choose from: enterprise, growth, budget[/red]")
             return
-
-    if selected_tier not in plan.options:
-        console.print(f"[red]Invalid tier: {selected_tier}. Choose from: enterprise, growth, budget[/red]")
-        return
-
-    chosen_option = plan.options[selected_tier]
-
-    # Confirmation Prompt if in interactive mode and apply wasn't explicitly forced
-    if interactive and not apply and sys.stdin.isatty():
-        should_apply = Confirm.ask(f"\n[bold cyan]Generate full Modular Terraform ({selected_cloud.upper()}), CNCF K8s, Grafana dashboards, and godops-docs/ report now?[/bold cyan]", default=True)
-        if not should_apply:
-            console.print("[dim]Operation cancelled. No files were written.[/dim]")
-            return
+        chosen_option = plan.options[selected_tier]
+        plan.tuning_state = None
 
     # 5. Step 5: Materialization
     console.print(f"\n[bold green]🚀 Materializing {chosen_option.title}...[/bold green]")

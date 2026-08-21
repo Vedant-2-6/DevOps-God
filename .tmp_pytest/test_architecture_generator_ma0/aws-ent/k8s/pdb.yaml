@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tagalong-aws-backend-pdb
+  namespace: tagalong-aws
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: tagalong-aws-backend

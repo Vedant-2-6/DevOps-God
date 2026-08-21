@@ -4,10 +4,14 @@ Supports Enterprise (EKS HA + Aurora/DocumentDB + ElastiCache + WAF),
 Growth (ECS Fargate + ALB + RDS/DocumentDB + S3), and
 Budget (App Runner + Micro DB + S3).
 """
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from core.architecture.tuning_state import TuningState
 
 
-def get_aws_templates(app_name: str, tier: str, db_type: str = "mongodb") -> Dict[str, Any]:
+def get_aws_templates(app_name: str, tier: str, db_type: str = "mongodb", tuning_state: Optional[TuningState] = None) -> Dict[str, Any]:
+    if tuning_state:
+        return _build_aws_tuned(app_name, tuning_state)
+        
     tier = tier.lower()
     if tier == "enterprise":
         return _build_aws_enterprise(app_name, db_type)
@@ -528,3 +532,132 @@ def _build_aws_budget(app_name: str, db_type: str) -> Dict[str, Any]:
     }
 
     return {"modules": modules, "envs": {"dev": env_dev}}
+
+def _build_aws_tuned(app_name: str, state: TuningState) -> Dict[str, Any]:
+    clean_name = app_name.replace("-", "")
+    
+    modules = {}
+    
+    # 1. Base VPC
+    modules["vpc"] = {
+        "main.tf": """module "vpc" {
+  source = "terraform-aws-modules/vpc/aws"
+  version = "~> 5.0"
+  
+  name = "vpc--"
+  cidr = "10.0.0.0/16"
+  azs             = ["a", "b", "c"]
+  private_subnets = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+  public_subnets  = ["10.0.101.0/24", "10.0.102.0/24", "10.0.103.0/24"]
+  
+  enable_nat_gateway = true
+  single_nat_gateway = true
+}
+""",
+        "variables.tf": "variable \"name\" {}\nvariable \"env\" {}\nvariable \"region\" {}\n",
+        "outputs.tf": "output \"vpc_id\" { value = module.vpc.vpc_id }\noutput \"private_subnets\" { value = module.vpc.private_subnets }\noutput \"public_subnets\" { value = module.vpc.public_subnets }\n"
+    }
+    
+    # 2. Compute Target based on TuningState
+    if state.compute_model == "aks": # Corresponds to EKS in AWS
+        modules["compute"] = {
+            "main.tf": """module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "~> 20.0"
+
+  cluster_name    = "eks--"
+  cluster_version = "1.30"
+  vpc_id          = var.vpc_id
+  subnet_ids      = var.private_subnets
+
+  eks_managed_node_groups = {
+    general = {
+      desired_size = var.min_replicas
+      min_size     = var.min_replicas
+      max_size     = var.max_replicas
+      instance_types = ["t3.medium"]
+    }
+  }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"env\" {}\nvariable \"vpc_id\" {}\nvariable \"private_subnets\" { type = list(string) }\nvariable \"min_replicas\" { default = 2 }\nvariable \"max_replicas\" { default = 10 }\n",
+            "outputs.tf": "output \"cluster_endpoint\" { value = module.eks.cluster_endpoint }\n"
+        }
+    elif state.compute_model == "container_app": # Corresponds to ECS Fargate
+        modules["compute"] = {
+            "main.tf": """resource "aws_ecs_cluster" "cluster" {
+  name = "ecs--"
+}
+resource "aws_ecs_service" "svc" {
+  name            = "svc-"
+  cluster         = aws_ecs_cluster.cluster.id
+  task_definition = aws_ecs_task_definition.task.arn
+  desired_count   = var.min_replicas
+  launch_type     = "FARGATE"
+  network_configuration {
+    subnets = var.private_subnets
+  }
+}
+resource "aws_ecs_task_definition" "task" {
+  family                   = "task-"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "256"
+  memory                   = "512"
+  container_definitions    = jsonencode([{
+    name  = "main"
+    image = "nginx:latest"
+  }])
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"env\" {}\nvariable \"vpc_id\" {}\nvariable \"private_subnets\" { type = list(string) }\nvariable \"min_replicas\" { default = 1 }\nvariable \"max_replicas\" { default = 5 }\n",
+            "outputs.tf": "output \"cluster_name\" { value = aws_ecs_cluster.cluster.name }\n"
+        }
+    else:
+        # App Runner fallback
+        modules["compute"] = {
+            "main.tf": """resource "aws_apprunner_service" "app" {
+  service_name = "app--"
+  source_configuration {
+    image_repository {
+      image_identifier      = "public.ecr.aws/nginx/nginx:latest"
+      image_repository_type = "ECR_PUBLIC"
+    }
+  }
+  instance_configuration {
+    cpu    = "1024"
+    memory = "2048"
+  }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"env\" {}\nvariable \"vpc_id\" {}\nvariable \"private_subnets\" { type = list(string) }\n",
+            "outputs.tf": "output \"service_url\" { value = aws_apprunner_service.app.service_url }\n"
+        }
+
+    # Compose Environment bindings
+    envs = {
+        "prod": {
+            "main.tf": f"""module "vpc" {{
+  source = "../../modules/vpc"
+  name = "{app_name}"
+  region = "us-east-1"
+  env = "prod"
+}}
+
+module "compute" {{
+  source = "../../modules/compute"
+  name = "{app_name}"
+  env = "prod"
+  vpc_id = module.vpc.vpc_id
+  private_subnets = module.vpc.private_subnets
+  {"min_replicas = " + str(state.compute_min_instances) if state.compute_model in ["aks", "container_app"] else ""}
+  {"max_replicas = " + str(state.compute_max_instances) if state.compute_model in ["aks", "container_app"] else ""}
+}}
+"""
+        }
+    }
+    
+    return {
+        "modules": modules,
+        "envs": envs
+    }

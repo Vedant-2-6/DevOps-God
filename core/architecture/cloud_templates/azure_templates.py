@@ -4,10 +4,14 @@ Supports Enterprise (AKS HA + FrontDoor + Cosmos/Postgres HA + Redis),
 Growth (Discova App Service + Static Web App + KeyVault), and
 Budget (Container Apps Serverless + Free SWA).
 """
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from core.architecture.tuning_state import TuningState
 
 
-def get_azure_templates(app_name: str, tier: str, db_type: str = "mongodb") -> Dict[str, Any]:
+def get_azure_templates(app_name: str, tier: str, db_type: str = "mongodb", tuning_state: Optional[TuningState] = None) -> Dict[str, Any]:
+    if tuning_state:
+        return _build_azure_tuned(app_name, tuning_state)
+        
     tier = tier.lower()
     if tier == "enterprise":
         return _build_azure_enterprise(app_name, db_type)
@@ -423,3 +427,193 @@ module "frontend_swa" {{
     }
 
     return {"modules": modules, "envs": {"dev": env_dev}}
+
+def _build_azure_tuned(app_name: str, state: TuningState) -> Dict[str, Any]:
+    clean_name = app_name.replace("-", "")
+    
+    modules = {}
+    
+    # 1. Base Resource Group
+    modules["resource-group"] = {
+        "main.tf": """resource "azurerm_resource_group" "rg" {
+  name     = "rg---"
+  location = var.location
+  tags     = { Environment = var.env, ManagedBy = "DevOps-God Wizard" }
+}
+""",
+        "variables.tf": "variable \"resource_group_name\" {}\nvariable \"location\" {}\nvariable \"env\" {}\n",
+        "outputs.tf": "output \"name\" { value = azurerm_resource_group.rg.name }\noutput \"location\" { value = azurerm_resource_group.rg.location }\noutput \"id\" { value = azurerm_resource_group.rg.id }\n"
+    }
+    
+    # 2. Compute Target based on TuningState
+    if state.compute_model == "aks":
+        modules["compute"] = {
+            "main.tf": """resource "azurerm_kubernetes_cluster" "aks" {
+  name                = "aks--"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  dns_prefix          = "aks-"
+  
+  default_node_pool {
+    name                = "systempool"
+    vm_size             = "Standard_D4s_v5"
+    enable_auto_scaling = true
+    min_count           = var.min_replicas
+    max_count           = var.max_replicas
+  }
+  identity { type = "SystemAssigned" }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\nvariable \"min_replicas\" { default = 2 }\nvariable \"max_replicas\" { default = 10 }\n",
+            "outputs.tf": "output \"id\" { value = azurerm_kubernetes_cluster.aks.id }\n"
+        }
+    elif state.compute_model == "container_app":
+        modules["compute"] = {
+            "main.tf": """resource "azurerm_container_app_environment" "env" {
+  name                = "cae--"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+}
+
+resource "azurerm_container_app" "app" {
+  name                         = "ca--"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = var.resource_group_name
+  revision_mode                = "Single"
+  
+  template {
+    container {
+      name   = "main"
+      image  = "nginx:latest"
+      cpu    = var.cpu
+      memory = var.memory
+    }
+    min_replicas = var.min_replicas
+    max_replicas = var.max_replicas
+  }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\nvariable \"min_replicas\" { default = 1 }\nvariable \"max_replicas\" { default = 5 }\nvariable \"cpu\" { default = 0.5 }\nvariable \"memory\" { default = \"1Gi\" }\n",
+            "outputs.tf": "output \"id\" { value = azurerm_container_app.app.id }\n"
+        }
+    elif state.compute_model == "vmss":
+        modules["compute"] = {
+            "main.tf": """resource "azurerm_linux_virtual_machine_scale_set" "vmss" {
+  name                = "vmss--"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  sku                 = "Standard_F2"
+  instances           = var.min_replicas
+  admin_username      = "adminuser"
+  # Authentication and networking blocks omitted for brevity
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\nvariable \"min_replicas\" { default = 2 }\n",
+            "outputs.tf": "output \"id\" { value = azurerm_linux_virtual_machine_scale_set.vmss.id }\n"
+        }
+    else:
+        # App Service / VM fallback
+        modules["compute"] = {
+            "main.tf": """resource "azurerm_service_plan" "asp" {
+  name                = "asp--"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  os_type             = "Linux"
+  sku_name            = "P1v2"
+}
+resource "azurerm_linux_web_app" "app" {
+  name                = "app--"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  service_plan_id     = azurerm_service_plan.asp.id
+  site_config {}
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\n",
+            "outputs.tf": "output \"id\" { value = azurerm_linux_web_app.app.id }\n"
+        }
+
+    # 3. Database
+    if state.db_service == "cosmos_mongo":
+        modules["database"] = {
+            "main.tf": """resource "azurerm_cosmosdb_account" "db" {
+  name                = "cosmos--"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  offer_type          = "Standard"
+  kind                = "MongoDB"
+  
+  consistency_policy {
+    consistency_level = "Session"
+  }
+  geo_location {
+    location          = var.location
+    failover_priority = 0
+  }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\n",
+            "outputs.tf": "output \"endpoint\" { value = azurerm_cosmosdb_account.db.endpoint }\n"
+        }
+    elif state.db_service == "flexible_postgres":
+        modules["database"] = {
+            "main.tf": """resource "azurerm_postgresql_flexible_server" "db" {
+  name                   = "psql--"
+  resource_group_name    = var.resource_group_name
+  location               = var.location
+  version                = "14"
+  administrator_login    = "psqladmin"
+  administrator_password = "ComplexPassword!123"
+  sku_name               = "B_Standard_B1ms"
+  storage_mb             = 32768
+  
+  high_availability {
+    mode = var.ha_mode
+  }
+}
+""",
+            "variables.tf": "variable \"name\" {}\nvariable \"location\" {}\nvariable \"resource_group_name\" {}\nvariable \"env\" {}\nvariable \"ha_mode\" { default = \"ZoneRedundant\" }\n",
+            "outputs.tf": "output \"fqdn\" { value = azurerm_postgresql_flexible_server.db.fqdn }\n"
+        }
+
+    # Compose Environment bindings
+    envs = {
+        "prod": {
+            "main.tf": f"""module "rg" {{
+  source = "../../modules/resource-group"
+  resource_group_name = "{app_name}"
+  location = "eastus"
+  env = "prod"
+}}
+
+module "compute" {{
+  source = "../../modules/compute"
+  name = "{app_name}"
+  location = module.rg.location
+  resource_group_name = module.rg.name
+  env = "prod"
+  min_replicas = {state.compute_min_instances}
+  max_replicas = {state.compute_max_instances}
+}}
+"""
+        }
+    }
+    
+    # Conditionally bind database if it exists
+    if state.db_service:
+        ha_mapped = "ZoneRedundant" if state.db_ha_mode == "zone_redundant" else "Disabled"
+        envs["prod"]["main.tf"] += f"""
+module "database" {{
+  source = "../../modules/database"
+  name = "{app_name}"
+  location = module.rg.location
+  resource_group_name = module.rg.name
+  env = "prod"
+  {f'ha_mode = "{ha_mapped}"' if state.db_service == 'flexible_postgres' else ''}
+}}
+"""
+
+    return {
+        "modules": modules,
+        "envs": envs
+    }

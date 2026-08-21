@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tagalong-az
+  labels:
+    name: tagalong-az
+    managed-by: devops-god

@@ -32,12 +32,14 @@ class ArchitectureOption(BaseModel):
 
 
 from core.architecture.inspector import CodebaseFingerprint
+from core.architecture.tuning_state import TuningState
 
 
 class ArchitecturePlan(BaseModel):
     project_name: str
     detected_frameworks: Dict[str, str] = {}
     fingerprint: Optional[CodebaseFingerprint] = None
+    tuning_state: Optional[TuningState] = None
     options: Dict[str, ArchitectureOption]  # "enterprise", "growth", "budget"
     recommended_tier: str = "growth"
 
