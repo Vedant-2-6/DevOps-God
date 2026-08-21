@@ -31,9 +31,13 @@ class ArchitectureOption(BaseModel):
     best_for: str
 
 
+from core.architecture.inspector import CodebaseFingerprint
+
+
 class ArchitecturePlan(BaseModel):
     project_name: str
-    detected_frameworks: Dict[str, str]
+    detected_frameworks: Dict[str, str] = {}
+    fingerprint: Optional[CodebaseFingerprint] = None
     options: Dict[str, ArchitectureOption]  # "enterprise", "growth", "budget"
     recommended_tier: str = "growth"
 

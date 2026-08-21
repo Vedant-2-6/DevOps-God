@@ -1,5 +1,6 @@
 import pytest
 from pathlib import Path
+from core.architecture.inspector import DeepCodebaseInspector
 from core.architecture.planner import ArchitecturePlanner
 from core.architecture.generator import ArchitectureGenerator
 
@@ -23,6 +24,49 @@ def test_architecture_planner_all_clouds():
         # Verify Budget is cheapest
         bud = plan.options["budget"]
         assert bud.estimated_monthly_cost_min < ent.estimated_monthly_cost_min
+
+def test_deep_codebase_inspector_and_mongodb_tailoring(tmp_path):
+    # Simulate TagAlong project layout
+    pkg_json = """{
+  "name": "tagalong-backend",
+  "dependencies": {
+    "express": "^5.1.0",
+    "mongoose": "^8.14.3",
+    "multer": "^1.4.5",
+    "socket.io": "^4.8.1",
+    "tesseract.js": "^6.0.1"
+  }
+}"""
+    (tmp_path / "package.json").write_text(pkg_json)
+    (tmp_path / "uploads").mkdir()
+
+    inspector = DeepCodebaseInspector()
+    fp = inspector.inspect(str(tmp_path))
+
+    # 1. Verify Deep Inspection
+    assert "mongodb" in fp.databases
+    assert fp.has_file_uploads is True
+    assert fp.has_websockets is True
+    assert fp.is_heavy_compute is True
+    assert fp.recommended_memory_mb >= 1024
+
+    # 2. Verify Architecture Planner recommends DocumentDB / Cosmos MongoDB, NOT generic Postgres!
+    planner = ArchitecturePlanner()
+    aws_plan = planner.plan("tagalong", cloud_provider="aws", root_dir=str(tmp_path))
+    growth_aws = aws_plan.options["growth"]
+    
+    # Must contain DocumentDB or MongoDB in services
+    db_services = [s.service_name for s in growth_aws.services if "Database" in s.category]
+    assert any("DocumentDB" in s or "MongoDB" in s for s in db_services)
+
+    # Must contain S3 storage for uploads
+    assert any("S3" in s.service_name for s in growth_aws.services)
+
+    # Azure Plan must contain Cosmos DB MongoDB API
+    azure_plan = planner.plan("tagalong", cloud_provider="azure", root_dir=str(tmp_path))
+    growth_az = azure_plan.options["growth"]
+    db_az_services = [s.service_name for s in growth_az.services if "Database" in s.category]
+    assert any("Cosmos" in s or "MongoDB" in s for s in db_az_services)
 
 def test_architecture_generator_materializes_docs_and_k8s(tmp_path):
     planner = ArchitecturePlanner()

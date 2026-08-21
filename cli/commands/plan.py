@@ -1,15 +1,14 @@
 """
 CLI Command: godops plan
 Interactive Cloud-Agnostic Architecture Decision Engine & Multi-Tier Cost Planner.
-Presents 3 distinct architectural options (Enterprise HA, Growth Mid-Scale, Budget 3-Tier)
-with exact monthly costs, service bills of materials, and generates godops-docs/ report.
+Performs Deep AST & Dependency Inspection across your codebase, detecting databases,
+websockets, uploads, and workload sizing before presenting 3 personalized options.
 """
 from pathlib import Path
 import typer
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
-from rich.prompt import Prompt
 
 from core.architecture.planner import ArchitecturePlanner
 from core.architecture.generator import ArchitectureGenerator
@@ -27,18 +26,38 @@ def run_plan(
     project_name = target.name if target.name not in ("", ".") else "app"
 
     console.print(f"[bold cyan]🏛️ DevOps-God Universal Architecture & Cloud Cost Planner[/bold cyan]")
-    console.print(f"[dim]Analyzing project: [yellow]{project_name}[/yellow] for Cloud: [green]{cloud.upper()}[/green][/dim]\n")
+    console.print(f"[dim]Performing Deep AST & Dependency Inspection on [yellow]{target}[/yellow]...[/dim]\n")
 
     planner = ArchitecturePlanner()
-    plan = planner.plan(project_name=project_name, cloud_provider=cloud)
+    plan = planner.plan(project_name=project_name, cloud_provider=cloud, root_dir=str(target))
+    fp = plan.fingerprint
 
-    # 1. Display 3 Architectural Tiers
+    # 1. Deep Codebase Inspection Findings Panel
+    if fp:
+        db_str = ", ".join(fp.databases).upper() if fp.databases else "None detected"
+        driver_str = ", ".join(fp.db_drivers) if fp.db_drivers else "Standard"
+        ws_str = "[bold green]✅ Detected[/bold green] (Socket.io/WS ➔ Redis / PubSub state required)" if fp.has_websockets else "[dim]None[/dim]"
+        upload_str = "[bold green]✅ Detected[/bold green] (Multer/Uploads ➔ S3 / Blob Storage required)" if fp.has_file_uploads else "[dim]None[/dim]"
+        heavy_str = "[bold yellow]⚠️ OCR / ML Compute[/bold yellow] (Allocating 1.5GB - 2GB RAM buffer)" if fp.is_heavy_compute else f"Standard Web Profile ({fp.recommended_vcpu} vCPU, {fp.recommended_memory_mb}MB RAM)"
+
+        console.print(Panel(
+            f"  • [bold]Project Target:[/bold] [cyan]{fp.project_name}[/cyan] ({fp.primary_language})\n"
+            f"  • [bold]Detected Data Layer:[/bold] [yellow]{db_str}[/yellow] [dim]({driver_str})[/dim]\n"
+            f"  • [bold]Real-Time & WebSockets:[/bold] {ws_str}\n"
+            f"  • [bold]Media & File Storage:[/bold] {upload_str}\n"
+            f"  • [bold]Compute Sizing Profile:[/bold] {heavy_str}",
+            title="🔍 Deep AST & Dependency Inspection Findings",
+            border_style="magenta"
+        ))
+        console.print()
+
+    # 2. Display 3 Architectural Tiers
     table = Table(title=f"Architectural Options for {cloud.upper()} ({project_name})", border_style="cyan", header_style="bold magenta")
-    table.add_column("Tier", style="bold cyan", width=12)
+    table.add_column("Tier", style="bold cyan", width=14)
     table.add_column("Monthly Spend ($)", style="bold green", width=18)
     table.add_column("Concurrency / Capacity", style="yellow", width=25)
     table.add_column("SLA", style="bold white", width=10)
-    table.add_column("Core Cloud Services", style="white", width=45)
+    table.add_column("Tailored Cloud Services", style="white", width=45)
 
     for tier_key in ["enterprise", "growth", "budget"]:
         opt = plan.options.get(tier_key)
@@ -56,7 +75,7 @@ def run_plan(
     console.print(table)
     console.print()
 
-    # 2. Print Detailed Breakdown of Each Option
+    # 3. Print Detailed Breakdown of Each Option
     for tier_key in ["enterprise", "growth", "budget"]:
         opt = plan.options.get(tier_key)
         if opt:
@@ -65,16 +84,16 @@ def run_plan(
                 f"[bold]{opt.title}[/bold]\n"
                 f"[dim]{opt.badge}[/dim]\n\n"
                 f"[yellow]Summary:[/yellow] {opt.summary}\n\n"
-                f"[yellow]Bill of Materials:[/yellow]\n{s_list}\n\n"
+                f"[yellow]Bill of Materials (Tailored to Detected Stack):[/yellow]\n{s_list}\n\n"
                 f"[yellow]Best For:[/yellow] {opt.best_for}",
                 title=f"Tier: {tier_key.upper()}",
                 border_style="green" if tier_key == "growth" else "blue"
             ))
 
-    # 3. Interactive Selection or Command-line flag
+    # 4. Interactive Selection or Command-line flag
     selected_tier = tier.lower() if tier else None
     if not selected_tier and not apply:
-        console.print("[bold yellow]To generate the full infrastructure, modular Terraform, CNCF manifests, and godops-docs/ report:[/bold yellow]")
+        console.print("[bold yellow]To generate the personalized infrastructure, modular Terraform, CNCF manifests, and godops-docs/ report:[/bold yellow]")
         console.print(f"Run: [bold green]godops plan --cloud {cloud} --tier growth --apply[/bold green]\n")
         return
 
