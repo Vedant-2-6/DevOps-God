@@ -363,25 +363,30 @@ spec:
         return files
 
     # -------------------------------------------------------------------------
-    # Cloud-Specific Modular Terraform Generator
+    # Cloud-Specific Modular Terraform Generator (Real-World Enterprise Modules)
     # -------------------------------------------------------------------------
     def _generate_modular_terraform(self, tf_dir: Path, name: str, opt: ArchitectureOption) -> List[str]:
         files = []
         cloud = opt.cloud_provider.lower()
+        tier = opt.tier_name.lower()
 
+        # Detect DB type from architecture option services
+        db_type = "mongodb" if any("mongo" in s.service_name.lower() or "docdb" in s.service_name.lower() or "cosmos" in s.service_name.lower() for s in opt.services) else "postgresql"
+
+        template_data = None
         if cloud == "azure":
-            from core.scaffold import enterprise_templates
+            from core.architecture.cloud_templates import get_azure_templates
+            template_data = get_azure_templates(name, tier, db_type)
+        elif cloud == "aws":
+            from core.architecture.cloud_templates import get_aws_templates
+            template_data = get_aws_templates(name, tier, db_type)
+
+        if template_data:
             modules_dir = tf_dir / "modules"
             env_dir = tf_dir / "env"
-            
-            modules = {
-                "resource-group": enterprise_templates.get_module_resource_group(),
-                "acr": enterprise_templates.get_module_acr(),
-                "key-vault": enterprise_templates.get_module_keyvault(),
-                "app-service": enterprise_templates.get_module_app_service(),
-                "static-web-app": enterprise_templates.get_module_static_web_app(),
-            }
-            for mod_name, files_dict in modules.items():
+
+            # Write reusable modules
+            for mod_name, files_dict in template_data.get("modules", {}).items():
                 mod_path = modules_dir / mod_name
                 mod_path.mkdir(parents=True, exist_ok=True)
                 for fname, fcontent in files_dict.items():
@@ -390,46 +395,14 @@ spec:
                         dest.write_text(fcontent, encoding="utf-8")
                         files.append(f"terraform/modules/{mod_name}/{fname}")
 
-            for env in ["dev", "uat", "prod"]:
-                e_path = env_dir / env
+            # Write environment configurations (dev, uat, prod)
+            for env_name, env_files in template_data.get("envs", {}).items():
+                e_path = env_dir / env_name
                 e_path.mkdir(parents=True, exist_ok=True)
-                for fname, fcontent in enterprise_templates.get_env_terraform(env, name).items():
+                for fname, fcontent in env_files.items():
                     dest = e_path / fname
                     if not dest.exists():
                         dest.write_text(fcontent, encoding="utf-8")
-                        files.append(f"terraform/env/{env}/{fname}")
-
-        elif cloud == "aws":
-            env_dev = tf_dir / "env" / "dev"
-            env_dev.mkdir(parents=True, exist_ok=True)
-            main_tf = env_dev / "main.tf"
-            if not main_tf.exists():
-                main_tf.write_text(f"""terraform {{
-  required_version = ">= 1.5.0"
-  required_providers {{
-    aws = {{
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }}
-  }}
-}}
-
-provider "aws" {{
-  region = var.aws_region
-}}
-
-resource "aws_ecr_repository" "app_repo" {{
-  name                 = "{name}"
-  image_tag_mutability = "IMMUTABLE"
-  image_scanning_configuration {{
-    scan_on_push = true
-  }}
-}}
-
-resource "aws_s3_bucket" "storage" {{
-  bucket_prefix = "{name}-storage-"
-}}
-""", encoding="utf-8")
-                files.append("terraform/env/dev/main.tf")
+                        files.append(f"terraform/env/{env_name}/{fname}")
 
         return files

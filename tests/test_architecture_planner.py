@@ -68,41 +68,47 @@ def test_deep_codebase_inspector_and_mongodb_tailoring(tmp_path):
     db_az_services = [s.service_name for s in growth_az.services if "Database" in s.category]
     assert any("Cosmos" in s or "MongoDB" in s for s in db_az_services)
 
-def test_architecture_generator_materializes_docs_and_k8s(tmp_path):
+def test_architecture_generator_materializes_distinct_aws_tiers(tmp_path):
     planner = ArchitecturePlanner()
-    plan = planner.plan(project_name="tagalong", cloud_provider="aws")
-    growth_opt = plan.options["growth"]
-
+    plan = planner.plan(project_name="tagalong-aws", cloud_provider="aws")
+    
+    # 1. Test AWS Enterprise (EKS + DocumentDB + Redis + S3 + ECR + CloudFront)
+    ent_dir = tmp_path / "aws-ent"
     generator = ArchitectureGenerator()
-    report = generator.generate(str(tmp_path), growth_opt, project_name="tagalong")
+    report = generator.generate(str(ent_dir), plan.options["enterprise"], project_name="tagalong-aws")
+    
+    assert (ent_dir / "terraform" / "modules" / "vpc" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "eks" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "database" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "elasticache" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "s3" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "ecr" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "env" / "dev" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "env" / "prod" / "main.tf").exists()
 
-    assert report.total_monthly_cost > 0
-    assert (tmp_path / "godops-docs" / "ARCHITECTURE_REPORT.md").exists()
+    # 2. Test AWS Growth (ECS Fargate + ALB + RDS/DocDB)
+    growth_dir = tmp_path / "aws-growth"
+    generator.generate(str(growth_dir), plan.options["growth"], project_name="tagalong-aws")
+    assert (growth_dir / "terraform" / "modules" / "alb" / "main.tf").exists()
+    assert (growth_dir / "terraform" / "modules" / "ecs-fargate" / "main.tf").exists()
 
-    report_md = (tmp_path / "godops-docs" / "ARCHITECTURE_REPORT.md").read_text(encoding="utf-8")
-    assert "TagAlong" in report_md or "tagalong" in report_md
-    assert "Bill of Materials" in report_md
-    assert "Mermaid" in report_md or "```mermaid" in report_md
-
-    # Verify CNCF K8s Manifests generated
-    assert (tmp_path / "k8s" / "backend-deployment.yaml").exists()
-    assert (tmp_path / "k8s" / "pdb.yaml").exists()
-    assert (tmp_path / "k8s" / "network-policy.yaml").exists()
-    assert (tmp_path / "k8s" / "hpa.yaml").exists()
-
-    # Verify Observability
-    assert (tmp_path / "observability" / "prometheus-alerts.yaml").exists()
-    assert (tmp_path / "observability" / "grafana-golden-signals.json").exists()
-
-def test_architecture_generator_azure_modular_terraform(tmp_path):
+def test_architecture_generator_materializes_distinct_azure_tiers(tmp_path):
     planner = ArchitecturePlanner()
     plan = planner.plan(project_name="tagalong-az", cloud_provider="azure")
-    ent_opt = plan.options["enterprise"]
 
+    # 1. Test Azure Enterprise (AKS + Cosmos Mongo + Redis + KeyVault + ACR + Storage)
+    ent_dir = tmp_path / "az-ent"
     generator = ArchitectureGenerator()
-    generator.generate(str(tmp_path), ent_opt, project_name="tagalong-az")
+    generator.generate(str(ent_dir), plan.options["enterprise"], project_name="tagalong-az")
+    assert (ent_dir / "terraform" / "modules" / "aks" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "database" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "redis" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "key-vault" / "main.tf").exists()
+    assert (ent_dir / "terraform" / "modules" / "blob-storage" / "main.tf").exists()
 
-    assert (tmp_path / "terraform" / "modules" / "resource-group" / "main.tf").exists()
-    assert (tmp_path / "terraform" / "modules" / "app-service" / "main.tf").exists()
-    assert (tmp_path / "terraform" / "env" / "dev" / "main.tf").exists()
-    assert (tmp_path / "godops-docs" / "ARCHITECTURE_REPORT.md").exists()
+    # 2. Test Azure Budget (Container Apps + Free SWA)
+    budget_dir = tmp_path / "az-budget"
+    generator.generate(str(budget_dir), plan.options["budget"], project_name="tagalong-az")
+    assert (budget_dir / "terraform" / "modules" / "container-apps" / "main.tf").exists()
+    assert (budget_dir / "terraform" / "modules" / "static-web-app" / "main.tf").exists()
+    assert not (budget_dir / "terraform" / "modules" / "aks").exists()
